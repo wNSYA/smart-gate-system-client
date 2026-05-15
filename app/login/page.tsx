@@ -3,19 +3,69 @@
 import { useState } from "react";
 import { Eye, EyeOff, User, Lock } from "lucide-react";
 import Link from "next/link";
+import { useRouter } from "next/navigation"; // Added for redirection
 
 export default function LoginPage() {
+  const router = useRouter();
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(false);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState(""); // Added to show login errors
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsLoading(true);
-    // TODO: integrate dengan API
-    setTimeout(() => setIsLoading(false), 1500);
+    setError(""); // Clear previous errors
+
+    try {
+      // 1. Call your external backend API
+      // Replace with your actual backend URL or use process.env.NEXT_PUBLIC_API_URL
+      const apiUrl = process.env.NEXT_PUBLIC_API_URL;
+
+    if (!apiUrl) {
+      throw new Error("API URL is not defined");
+    }
+
+      const response = await fetch(`${apiUrl}/auth/login`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ 
+          name: username, 
+          password: password 
+        }),
+      });
+
+      const data = await response.json();
+
+      // 2. Handle Failed Login (e.g., 401 Unauthorized)
+      if (!response.ok) {
+        throw new Error(data.message || "Username atau password salah");
+      }
+
+      // 3. Extract Token
+      // Adjust "data.token" based on your backend's actual JSON response structure
+      const token = data.token; 
+
+      // 4. Store Token in a Cookie
+      // We use a cookie so Next.js Server Components and Middleware can read it.
+      // max-age is set to 1 day (86400 seconds). If "Remember Me" is checked, we can extend it.
+      const maxAge = rememberMe ? 7 * 24 * 60 * 60 : 86400; // 7 days or 1 day
+      document.cookie = `token=${token}; path=/; max-age=${maxAge}; SameSite=Lax; ${
+        process.env.NODE_ENV === "production" ? "Secure;" : ""
+      }`;
+
+      // 5. Redirect to Dashboard
+      router.push("/dashboard");
+
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   return (
@@ -65,6 +115,7 @@ export default function LoginPage() {
                 className="bg-transparent flex-1 text-slate-200 placeholder-slate-600 text-sm outline-none"
                 autoComplete="username"
                 suppressHydrationWarning
+                required
               />
             </div>
           </div>
@@ -82,6 +133,7 @@ export default function LoginPage() {
                 className="bg-transparent flex-1 text-slate-200 placeholder-slate-600 text-sm outline-none"
                 autoComplete="current-password"
                 suppressHydrationWarning
+                required
               />
               <button
                 type="button"
@@ -125,6 +177,13 @@ export default function LoginPage() {
               Lupa password?
             </Link>
           </div>
+
+          {/* Error Message Display */}
+          {error && (
+            <div className="bg-red-500/10 border border-red-500/50 rounded-lg p-3 mt-2">
+              <p className="text-red-400 text-xs text-center font-medium">{error}</p>
+            </div>
+          )}
 
           {/* Submit Button */}
           <button
