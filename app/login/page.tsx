@@ -47,9 +47,12 @@ export default function LoginPage() {
       }
 
       // 3. Extract Token
-      // Adjust "data.token" based on your backend's actual JSON response structure
-      const token = data.token; 
+      // Backend returns { access_token: "..." }
+      const token = data.access_token; 
 
+      if (!token) {
+        throw new Error("Token tidak ditemukan dalam respon server");
+      }
       // 4. Store Token in a Cookie
       // We use a cookie so Next.js Server Components and Middleware can read it.
       // max-age is set to 1 day (86400 seconds). If "Remember Me" is checked, we can extend it.

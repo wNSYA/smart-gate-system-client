@@ -1,77 +1,156 @@
-import { Building2, Shield, Users } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
+"use client";
 
-// ─── Types & Data ────────────────────────────────────────────────────────────
-type GateStatus = "Normal" | "Darurat" | "Offline";
+import { useEffect, useState } from "react";
+import { Users, UserCheck, Clock, History } from "lucide-react";
 
-interface Gate {
-  id: number;
-  name: string;
-  status: GateStatus;
+// --- Types ---
+interface KaryawanStats {
+  totalEmployees: number;
+  presentToday: number;
+  hourlyGraph: { hour: string; count: number }[];
+  recentLogs: any[];
 }
 
-const gates: Gate[] = [
-  { id: 1, name: "Gerbang 1", status: "Normal" },
-  { id: 2, name: "Gerbang 2", status: "Normal" },
-  { id: 3, name: "Gerbang 3", status: "Normal" },
-  { id: 4, name: "Gerbang 4", status: "Normal" },
-];
+export default function KaryawanPage() {
+  const [stats, setStats] = useState<KaryawanStats | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
-function statusDotClass(status: GateStatus) { /* ... keep your existing logic */ }
-function statusBadgeClass(status: GateStatus) { /* ... keep your existing logic */ }
+  useEffect(() => {
+    const fetchStats = async () => {
+      try {
+        // Ambil token dari cookie
+        const token = document.cookie
+          .split("; ")
+          .find((row) => row.startsWith("token="))
+          ?.split("=")[1];
 
-function GateRow({ gate }: { gate: Gate }) {
-  return (
-    <div className="flex items-center justify-between rounded-xl bg-[#1e2a3b] px-5 py-4">
-      <div className="flex items-center gap-3">
-        <span className={`h-3 w-3 flex-shrink-0 rounded-full ${statusDotClass(gate.status)}`} />
-        <span className="text-sm font-semibold text-white">{gate.name}</span>
+        const apiUrl = process.env.NEXT_PUBLIC_API_URL;
+        
+        if (!apiUrl) {
+          throw new Error("API URL is not defined");
+        }
+
+        const res = await fetch(`${apiUrl}/statistics/karyawan`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+
+        if (!res.ok) {
+          const errorData = await res.json();
+          throw new Error(errorData.message || "Gagal mengambil data dari server");
+        }
+
+        const data = await res.json();
+        setStats(data);
+      } catch (error: any) {
+        console.error("Gagal mengambil data:", error);
+        setError(error.message);
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    fetchStats();
+  }, []);
+
+  if (loading) return <div className="p-6 text-white animate-pulse">Memuat data...</div>;
+  if (error) return (
+    <div className="p-6 text-white">
+      <div className="bg-red-500/10 border border-red-500/50 rounded-lg p-4">
+        <p className="text-red-400 font-medium">Error: {error}</p>
+        <p className="text-sm text-zinc-400 mt-1">Pastikan Anda sudah login dan server backend menyala.</p>
       </div>
-      <Badge className={`rounded-md px-4 py-1 text-xs font-bold ${statusBadgeClass(gate.status)}`}>
-        {gate.status}
-      </Badge>
     </div>
   );
-}
+  if (!stats) return <div className="p-6 text-white">Data tidak tersedia.</div>;
 
-// ─── Page ────────────────────────────────────────────────────────────────────
-export default function KondisiDaruratPage() {
+  const hourlyGraph = stats.hourlyGraph || [];
+  const recentLogs = stats.recentLogs || [];
+  const maxCount = Math.max(...hourlyGraph.map(g => g.count), 1);
+
   return (
-    <>
-      {/* Stat cards */}
-      <div className="mb-4 grid grid-cols-2 gap-4">
-        {/* Status Gedung */}
-        <div className="rounded-2xl bg-[#1a2233] p-6">
-          <div className="mb-6 flex items-start justify-between">
-            <p className="text-base font-semibold text-emerald-400">Status Gedung</p>
-            <Building2 className="h-6 w-6 text-emerald-400" strokeWidth={1.5} />
+    <div className="space-y-6">
+      {/* ─── Top Cards ─── */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="rounded-2xl bg-[#1a2233] p-6 border border-zinc-800 shadow-lg">
+          <div className="flex justify-between items-start mb-4">
+            <p className="text-zinc-400 font-medium">Total Karyawan</p>
+            <div className="p-2 bg-blue-500/10 rounded-lg">
+              <Users className="text-blue-400 h-6 w-6" />
+            </div>
           </div>
-          <p className="text-5xl font-bold text-emerald-400">Normal</p>
+          <p className="text-4xl font-bold text-white">{stats.totalEmployees}</p>
         </div>
 
-        {/* Okupansi */}
-        <div className="rounded-2xl bg-[#1a2233] p-6">
-          <div className="mb-6 flex items-start justify-between">
-            <p className="text-base font-semibold text-zinc-400">Okupansi</p>
-            <Users className="h-6 w-6 text-zinc-400" strokeWidth={1.5} />
+        <div className="rounded-2xl bg-[#1a2233] p-6 border border-zinc-800 shadow-lg">
+          <div className="flex justify-between items-start mb-4">
+            <p className="text-zinc-400 font-medium">Hadir Hari Ini</p>
+            <div className="p-2 bg-emerald-500/10 rounded-lg">
+              <UserCheck className="text-emerald-400 h-6 w-6" />
+            </div>
           </div>
-          <p className="text-5xl font-bold text-white">42</p>
+          <p className="text-4xl font-bold text-white">{stats.presentToday}</p>
         </div>
       </div>
 
-      {/* Status Gerbang */}
-      <div className="rounded-2xl bg-[#1a2233] p-6">
-        <div className="mb-6 flex items-start justify-between">
-          <p className="text-base font-semibold text-zinc-400">Status Gerbang</p>
-          <Shield className="h-6 w-6 text-emerald-400" strokeWidth={1.5} />
+      {/* ─── Hourly Chart (Custom Tailwind) ─── */}
+      <div className="rounded-2xl bg-[#1a2233] p-6 border border-zinc-800 shadow-lg">
+        <div className="flex items-center gap-2 mb-6">
+          <Clock className="text-zinc-400 h-5 w-5" />
+          <h3 className="text-white font-semibold">Check-in Per Jam</h3>
         </div>
-
-        <div className="flex flex-col gap-3">
-          {gates.map((gate) => (
-            <GateRow key={gate.id} gate={gate} />
+        <div className="flex items-end justify-between h-48 gap-1 px-2">
+          {stats.hourlyGraph.map((item, idx) => (
+            <div key={idx} className="flex-1 flex flex-col items-center group relative h-full justify-end">
+              {/* Tooltip on Hover */}
+              <div className="absolute -top-8 left-1/2 -translate-x-1/2 bg-zinc-700 text-white text-[10px] px-2 py-1 rounded opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap z-10 pointer-events-none">
+                {item.count} orang
+              </div>
+              <div 
+                className="w-full bg-blue-500/20 group-hover:bg-blue-500/50 rounded-t transition-all duration-300 ease-out cursor-pointer"
+                style={{ height: `${(item.count / maxCount) * 100}%`, minHeight: item.count > 0 ? '4px' : '0' }}
+              />
+              <span className="text-[9px] text-zinc-500 mt-2 block h-4 overflow-visible">
+                {idx % 3 === 0 ? item.hour.split(':')[0] : ''}
+              </span>
+            </div>
           ))}
         </div>
       </div>
-    </>
+
+      {/* ─── Recent Logs ─── */}
+      <div className="rounded-2xl bg-[#1a2233] p-6 border border-zinc-800 shadow-lg">
+        <div className="flex items-center gap-2 mb-4">
+          <History className="text-zinc-400 h-5 w-5" />
+          <h3 className="text-white font-semibold">Aktivitas Terakhir</h3>
+        </div>
+        <div className="space-y-3">
+          {stats.recentLogs.length > 0 ? (
+            stats.recentLogs.map((log, i) => (
+              <div key={i} className="flex items-center justify-between p-3 bg-zinc-900/50 rounded-lg border border-zinc-800 hover:bg-zinc-900 transition-colors">
+                <div className="flex items-center gap-3">
+                  <div className="h-8 w-8 rounded-full bg-zinc-800 flex items-center justify-center text-xs font-bold text-zinc-400">
+                    {log.name ? log.name.substring(0, 1).toUpperCase() : '?'}
+                  </div>
+                  <div>
+                    <p className="text-sm font-medium text-white">{log.name || 'Tidak Dikenal'}</p>
+                    <p className="text-[11px] text-zinc-500">{new Date(log.time).toLocaleString('id-ID')}</p>
+                  </div>
+                </div>
+                <div className="text-right">
+                  <span className="text-[10px] bg-zinc-800 text-zinc-400 px-2 py-1 rounded uppercase tracking-wider">
+                    Reader {log.cardReaderNo}
+                  </span>
+                </div>
+              </div>
+            ))
+          ) : (
+            <div className="text-center py-6 text-zinc-500 text-sm italic">
+              Belum ada aktivitas hari ini
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
   );
 }
