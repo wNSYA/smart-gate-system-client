@@ -1,14 +1,29 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Users, UserCheck, Clock, History } from "lucide-react";
+import { Users, UserCheck, Clock, History, LayoutGrid, ArrowUpCircle, ArrowDownCircle } from "lucide-react";
+import { io } from "socket.io-client";
+import { Badge } from "@/components/ui/badge";
 
 // --- Types ---
+interface FloorStat {
+  floor: string;
+  count: number;
+}
+
+interface RecentLog {
+  name: string | null;
+  time: string;
+  cardReaderNo: number;
+  statusLabel: string;
+  isSuccess: boolean;
+}
+
 interface KaryawanStats {
   totalEmployees: number;
   presentToday: number;
   hourlyGraph: { hour: string; count: number }[];
-  recentLogs: any[];
+  recentLogs: RecentLog[];
 }
 
 export default function KaryawanPage() {
@@ -16,41 +31,56 @@ export default function KaryawanPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    const fetchStats = async () => {
-      try {
-        // Ambil token dari cookie
-        const token = document.cookie
-          .split("; ")
-          .find((row) => row.startsWith("token="))
-          ?.split("=")[1];
+  const fetchStats = async () => {
+    try {
+      const token = document.cookie
+        .split("; ")
+        .find((row) => row.startsWith("token="))
+        ?.split("=")[1];
 
-        const apiUrl = process.env.NEXT_PUBLIC_API_URL;
-        
-        if (!apiUrl) {
-          throw new Error("API URL is not defined");
-        }
-
-        const res = await fetch(`${apiUrl}/statistics/karyawan`, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-
-        if (!res.ok) {
-          const errorData = await res.json();
-          throw new Error(errorData.message || "Gagal mengambil data dari server");
-        }
-
-        const data = await res.json();
-        setStats(data);
-      } catch (error: any) {
-        console.error("Gagal mengambil data:", error);
-        setError(error.message);
-      } finally {
-        setLoading(false);
+      const apiUrl = process.env.NEXT_PUBLIC_API_URL;
+      
+      if (!apiUrl) {
+        throw new Error("API URL is not defined");
       }
-    };
 
+      const res = await fetch(`${apiUrl}/statistics/karyawan`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+
+      if (!res.ok) {
+        const errorData = await res.json();
+        throw new Error(errorData.message || "Gagal mengambil data dari server");
+      }
+
+      const data = await res.json();
+      setStats(data);
+    } catch (error: any) {
+      console.error("Gagal mengambil data:", error);
+      setError(error.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
     fetchStats();
+
+    const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
+    const socket = io(apiUrl);
+
+    socket.on("connect", () => {
+      console.log("✅ Terhubung ke WebSocket Server: ", socket.id);
+    });
+
+    socket.on("events_updated", (data) => {
+      console.log("⚡ Ada data log baru masuk! Mengupdate dashboard...", data);
+      fetchStats();
+    });
+
+    return () => {
+      socket.disconnect();
+    };
   }, []);
 
   if (loading) return <div className="p-6 text-white animate-pulse">Memuat data...</div>;
@@ -66,6 +96,7 @@ export default function KaryawanPage() {
 
   const hourlyGraph = stats.hourlyGraph || [];
   const recentLogs = stats.recentLogs || [];
+  const floorStats = stats.floorStats || [];
   const maxCount = Math.max(...hourlyGraph.map(g => g.count), 1);
 
   return (
@@ -93,16 +124,15 @@ export default function KaryawanPage() {
         </div>
       </div>
 
-      {/* ─── Hourly Chart (Custom Tailwind) ─── */}
+      {/* ─── Hourly Chart (Full Width) ─── */}
       <div className="rounded-2xl bg-[#1a2233] p-6 border border-zinc-800 shadow-lg">
         <div className="flex items-center gap-2 mb-6">
           <Clock className="text-zinc-400 h-5 w-5" />
           <h3 className="text-white font-semibold">Check-in Per Jam</h3>
         </div>
         <div className="flex items-end justify-between h-48 gap-1 px-2">
-          {stats.hourlyGraph.map((item, idx) => (
+          {hourlyGraph.map((item, idx) => (
             <div key={idx} className="flex-1 flex flex-col items-center group relative h-full justify-end">
-              {/* Tooltip on Hover */}
               <div className="absolute -top-8 left-1/2 -translate-x-1/2 bg-zinc-700 text-white text-[10px] px-2 py-1 rounded opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap z-10 pointer-events-none">
                 {item.count} orang
               </div>
@@ -125,22 +155,34 @@ export default function KaryawanPage() {
           <h3 className="text-white font-semibold">Aktivitas Terakhir</h3>
         </div>
         <div className="space-y-3">
-          {stats.recentLogs.length > 0 ? (
-            stats.recentLogs.map((log, i) => (
+          {recentLogs.length > 0 ? (
+            recentLogs.map((log, i) => (
               <div key={i} className="flex items-center justify-between p-3 bg-zinc-900/50 rounded-lg border border-zinc-800 hover:bg-zinc-900 transition-colors">
                 <div className="flex items-center gap-3">
-                  <div className="h-8 w-8 rounded-full bg-zinc-800 flex items-center justify-center text-xs font-bold text-zinc-400">
+                  <div className="h-10 w-10 rounded-full bg-zinc-800 flex items-center justify-center text-sm font-bold text-zinc-400 border border-zinc-700">
                     {log.name ? log.name.substring(0, 1).toUpperCase() : '?'}
                   </div>
                   <div>
                     <p className="text-sm font-medium text-white">{log.name || 'Tidak Dikenal'}</p>
-                    <p className="text-[11px] text-zinc-500">{new Date(log.time).toLocaleString('id-ID')}</p>
+                    <div className="flex items-center gap-2 mt-0.5">
+                      <p className="text-[11px] text-zinc-500">{new Date(log.time).toLocaleString('id-ID')}</p>
+                      <span className="text-[10px] text-zinc-600">•</span>
+                      <p className="text-[10px] text-zinc-500 uppercase tracking-tighter">Reader {log.cardReaderNo}</p>
+                    </div>
                   </div>
                 </div>
-                <div className="text-right">
-                  <span className="text-[10px] bg-zinc-800 text-zinc-400 px-2 py-1 rounded uppercase tracking-wider">
-                    Reader {log.cardReaderNo}
-                  </span>
+                <div className="flex items-center gap-3">
+                  {log.isSuccess ? (
+                    <Badge variant="outline" className="bg-emerald-500/5 text-emerald-500 border-emerald-500/20 px-3 py-0.5 flex gap-1.5 items-center">
+                      <ArrowUpCircle size={12} />
+                      <span className="text-[10px] font-bold">{log.statusLabel}</span>
+                    </Badge>
+                  ) : (
+                    <Badge variant="outline" className="bg-red-500/5 text-red-500 border-red-500/20 px-3 py-0.5 flex gap-1.5 items-center">
+                      <ArrowDownCircle size={12} />
+                      <span className="text-[10px] font-bold">{log.statusLabel}</span>
+                    </Badge>
+                  )}
                 </div>
               </div>
             ))
