@@ -16,18 +16,18 @@ interface EmergencyStats {
   buildingStatus: string;
   occupancy: number;
   residents: Resident[];
-  gates: { id: number; name: string; status: "Open" | "Closed" | "Offline" }[];
+  gates: { id: string; name: string; status: "OPEN" | "CLOSED" | "OFFLINE" }[];
 }
 
 // ─── Sub-Components ─────────────────────────────────────────────────────────
 
-function GateStatusBadge({ status }: { status: "Open" | "Closed" | "Offline" }) {
-  const configs = {
-    Open: { color: "text-emerald-500 bg-emerald-500/10 shadow-[0_0_10px_rgba(16,185,129,0.1)]" },
-    Closed: { color: "text-red-500 bg-red-500/10" },
-    Offline: { color: "text-zinc-500 bg-zinc-800" },
+function GateStatusBadge({ status }: { status: string }) {
+  const configs: Record<string, { color: string }> = {
+    OPEN: { color: "text-emerald-500 bg-emerald-500/10 shadow-[0_0_10px_rgba(16,185,129,0.1)]" },
+    CLOSED: { color: "text-red-500 bg-red-500/10" },
+    OFFLINE: { color: "text-zinc-500 bg-zinc-800" },
   };
-  const config = configs[status] || configs.Offline; // Fallback to Offline
+  const config = configs[status.toUpperCase()] || configs.OFFLINE; 
   return (
     <Badge className={`border-none px-4 py-1 rounded-lg text-[10px] font-black uppercase tracking-widest ${config.color}`}>
       {status}
@@ -249,8 +249,8 @@ export default function KondisiDaruratPage() {
             <div key={i} className="flex items-center justify-between bg-[#111827]/40 p-4 rounded-xl border border-zinc-800/50 group hover:border-zinc-700 transition-all">
               <div className="flex items-center gap-4">
                 <div className={`h-2.5 w-2.5 rounded-full ${
-                  gate.status === "Open" ? "bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.5)]" : 
-                  gate.status === "Closed" ? "bg-red-500" : "bg-zinc-600"
+                  gate.status === "OPEN" ? "bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.5)]" : 
+                  gate.status === "CLOSED" ? "bg-red-500" : "bg-zinc-600"
                 }`} />
                 <span className="font-bold text-zinc-100 text-sm uppercase tracking-tight">{gate.name}</span>
               </div>

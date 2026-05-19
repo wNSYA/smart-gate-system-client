@@ -14,7 +14,7 @@ interface FloorStat {
 interface RecentLog {
   name: string | null;
   time: string;
-  cardReaderNo: number;
+  gate?: { name: string } | null;
   statusLabel: string;
   isSuccess: boolean;
 }
@@ -167,7 +167,7 @@ export default function KaryawanPage() {
                     <div className="flex items-center gap-2 mt-0.5">
                       <p className="text-[11px] text-zinc-500">{new Date(log.time).toLocaleString('id-ID')}</p>
                       <span className="text-[10px] text-zinc-600">•</span>
-                      <p className="text-[10px] text-zinc-500 uppercase tracking-tighter">Reader {log.cardReaderNo}</p>
+                      <p className="text-[10px] text-zinc-500 uppercase tracking-tighter">{log.gate?.name || 'Gate'}</p>
                     </div>
                   </div>
                 </div>
