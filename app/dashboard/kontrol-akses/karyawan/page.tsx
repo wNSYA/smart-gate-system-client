@@ -50,26 +50,32 @@ interface KaryawanStats {
   }
 }
 
-// --- Helper for WIB Formatting ---
-const formatWIB = (dateStr: string | Date, includeDate = false) => {
-  const date = new Date(dateStr);
-  const timePart = date.toLocaleTimeString("id-ID", {
+// --- Helpers for WIB Formatting ---
+const formatWIB = (dateStr: string | Date): string => {
+  return new Date(dateStr).toLocaleTimeString("id-ID", {
     hour: "2-digit",
     minute: "2-digit",
     second: "2-digit",
     timeZone: "Asia/Jakarta",
   });
-  
-  if (includeDate) {
-    const datePart = date.toLocaleDateString("id-ID", {
+};
+
+const formatWIBFull = (dateStr: string | Date): { time: string; date: string } => {
+  const date = new Date(dateStr);
+  return {
+    time: date.toLocaleTimeString("id-ID", {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      timeZone: "Asia/Jakarta",
+    }),
+    date: date.toLocaleDateString("id-ID", {
       day: "2-digit",
       month: "2-digit",
       year: "numeric",
       timeZone: "Asia/Jakarta",
-    });
-    return { time: timePart, date: datePart };
-  }
-  return timePart;
+    }),
+  };
 };
 
 // --- Live Clock Component ---
@@ -81,7 +87,7 @@ function LiveClockWIB() {
     return () => clearInterval(timer);
   }, []);
 
-  const wib = formatWIB(time, true) as { time: string, date: string };
+  const wib = formatWIBFull(time);
 
   return (
     <div className="flex flex-col items-end px-4 py-2 bg-blue-500/10 border border-blue-500/20 rounded-xl">
@@ -332,7 +338,7 @@ export default function KaryawanPage() {
                     <p className="text-[10px] text-zinc-500 font-mono truncate">ID: {p.id} • {p.gate}</p>
                   </div>
                   <p className="text-[10px] font-mono text-zinc-400 bg-zinc-800 px-2 py-1 rounded-md ml-2">
-                    {formatWIB(p.time) as string}
+                    {formatWIB(p.time)}
                   </p>
                 </div>
               ))
@@ -359,7 +365,7 @@ export default function KaryawanPage() {
                     <p className="text-[10px] text-zinc-500 font-mono truncate">ID: {l.id} • {l.gate}</p>
                   </div>
                   <p className="text-[10px] font-mono text-amber-400 bg-amber-500/10 px-2 py-1 rounded-md ml-2">
-                    {formatWIB(l.time) as string}
+                    {formatWIB(l.time)}
                   </p>
                 </div>
               ))
@@ -382,7 +388,7 @@ export default function KaryawanPage() {
                   <div className="flex items-start justify-between mb-1">
                     <p className="text-[10px] font-bold text-red-400 uppercase">{a.type}</p>
                     <p className="text-[9px] font-mono text-zinc-500">
-                      {formatWIB(a.time) as string}
+                      {formatWIB(a.time)}
                     </p>
                   </div>
                   <p className="text-sm font-bold text-zinc-200 truncate">{a.name}</p>
@@ -443,7 +449,7 @@ export default function KaryawanPage() {
             </thead>
             <tbody className="divide-y divide-zinc-800/30">
               {logs.map((log) => {
-                const wib = formatWIB(log.time, true) as { time: string, date: string };
+                const wib = formatWIBFull(log.time);
                 return (
                   <tr key={log.serialNo} className="group hover:bg-zinc-800/20 transition-colors">
                     <td className="py-4 pl-2">
