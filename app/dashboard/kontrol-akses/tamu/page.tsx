@@ -110,8 +110,17 @@ export default function TamuPage() {
 
   useEffect(() => {
     fetchVisitorStats();
+    const token = document.cookie
+      .split("; ")
+      .find((row) => row.startsWith("token="))
+      ?.split("=")[1];
+
     const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
-    const socket = io(apiUrl);
+    const socket = io(apiUrl, {
+      auth: {
+        token: `Bearer ${token}`,
+      },
+    });
     socket.on("events_updated", fetchVisitorStats);
     return () => {
       socket.disconnect();
