@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/dialog";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import Link from "next/link";
+import { toast } from "sonner";
 
 // --- Types ---
 interface GateStatus {
@@ -164,9 +165,10 @@ export default function KaryawanPage() {
 
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!regPhoto) return alert("Pilih foto terlebih dahulu");
+    if (!regPhoto) return toast.error("Pilih foto terlebih dahulu");
     
     setIsSubmitting(true);
+    const toastId = toast.loading("Mendaftarkan karyawan ke Database dan Hardware...");
     try {
       const token = getAuthToken();
       const apiUrl = process.env.NEXT_PUBLIC_API_URL;
@@ -183,18 +185,18 @@ export default function KaryawanPage() {
       });
 
       if (res.ok) {
-        alert("Karyawan berhasil didaftarkan ke Database dan Hardware!");
+        toast.success("Karyawan berhasil didaftarkan!", { id: toastId });
         setRegOpen(false);
         setRegForm({ name: "", employeeNo: "", gender: "unknown" });
         setRegPhoto(null);
         fetchStats(); 
       } else {
         const errData = await res.json();
-        alert(`Gagal daftar: ${errData.message}`);
+        toast.error(`Gagal daftar: ${errData.message}`, { id: toastId });
       }
     } catch (err) {
       console.error(err);
-      alert("Terjadi kesalahan jaringan. Pastikan backend sudah di-restart.");
+      toast.error("Terjadi kesalahan jaringan. Pastikan backend sudah di-restart.", { id: toastId });
     } finally {
       setIsSubmitting(false);
     }

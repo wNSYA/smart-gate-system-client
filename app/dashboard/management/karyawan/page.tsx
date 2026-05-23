@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
-import { Search, Trash2, Users, ArrowLeft, RefreshCcw, Pencil, CheckCircle2, X } from "lucide-react";
+import { Search, Trash2, Users, ArrowLeft, Pencil, CheckCircle2, X, AlertCircle } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -11,8 +11,11 @@ import {
   DialogContent,
   DialogHeader,
   DialogTitle,
+  DialogDescription,
+  DialogFooter,
 } from "@/components/ui/dialog";
 import Link from "next/link";
+import { toast } from "sonner";
 
 interface Employee {
   employeeNo: string;
@@ -32,6 +35,11 @@ export default function ManagementKaryawanPage() {
   const [editForm, setEditForm] = useState({ name: "", gender: "" });
   const [isUpdating, setIsUpdating] = useState(false);
 
+  // Delete State
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deletingEmp, setDeletingEmp] = useState<Employee | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
+
   const getAuthToken = () => {
     return document.cookie.split("; ").find((row) => row.startsWith("token="))?.split("=")[1];
   };
@@ -49,24 +57,36 @@ export default function ManagementKaryawanPage() {
     setLoading(false);
   }, []);
 
-  const handleDelete = async (employeeNo: string, name: string) => {
-    if (!confirm(`Hapus ${name} (${employeeNo}) dari Database dan Hardware?`)) return;
+  const handleDeleteClick = (emp: Employee) => {
+    setDeletingEmp(emp);
+    setDeleteOpen(true);
+  };
+
+  const confirmDelete = async () => {
+    if (!deletingEmp) return;
+    setIsDeleting(true);
+    const id = toast.loading(`Menghapus ${deletingEmp.name}...`);
 
     try {
       const token = getAuthToken();
       const apiUrl = process.env.NEXT_PUBLIC_API_URL;
-      const res = await fetch(`${apiUrl}/employees/${employeeNo}`, {
+      const res = await fetch(`${apiUrl}/employees/${deletingEmp.employeeNo}`, {
         method: "DELETE",
         headers: { Authorization: `Bearer ${token}` },
       });
 
       if (res.ok) {
-        alert("Karyawan dihapus!");
+        toast.success("Karyawan berhasil dihapus dari Database dan Hardware", { id });
+        setDeleteOpen(false);
         fetchEmployees();
       } else {
-        alert("Gagal menghapus.");
+        toast.error("Gagal menghapus karyawan", { id });
       }
-    } catch (err) { console.error(err); }
+    } catch (err) {
+      toast.error("Terjadi kesalahan jaringan", { id });
+    } finally {
+      setIsDeleting(false);
+    }
   };
 
   const handleEditClick = (emp: Employee) => {
@@ -80,6 +100,8 @@ export default function ManagementKaryawanPage() {
     if (!editingEmp) return;
     
     setIsUpdating(true);
+    const toastId = toast.loading("Memperbarui data...");
+
     try {
       const token = getAuthToken();
       const apiUrl = process.env.NEXT_PUBLIC_API_URL;
@@ -93,15 +115,14 @@ export default function ManagementKaryawanPage() {
       });
 
       if (res.ok) {
-        alert("Data berhasil diperbarui ke Database dan Hardware!");
+        toast.success("Data berhasil diperbarui ke Database dan Hardware!", { id: toastId });
         setEditOpen(false);
         fetchEmployees();
       } else {
-        alert("Gagal memperbarui data.");
+        toast.error("Gagal memperbarui data", { id: toastId });
       }
     } catch (err) {
-      console.error(err);
-      alert("Kesalahan jaringan.");
+      toast.error("Kesalahan jaringan", { id: toastId });
     } finally {
       setIsUpdating(false);
     }
@@ -197,7 +218,7 @@ export default function ManagementKaryawanPage() {
                          variant="ghost" 
                          size="icon" 
                          className="h-9 w-9 text-zinc-500 hover:text-red-400 hover:bg-red-400/10 rounded-xl"
-                         onClick={() => handleDelete(emp.employeeNo, emp.name)}
+                         onClick={() => handleDeleteClick(emp)}
                        >
                          <Trash2 size={16} />
                        </Button>
@@ -256,6 +277,31 @@ export default function ManagementKaryawanPage() {
                </Button>
             </div>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Delete Confirmation Dialog */}
+      <Dialog open={deleteOpen} onOpenChange={setDeleteOpen}>
+        <DialogContent className="bg-[#1a2233] border-zinc-800 text-white max-w-sm shadow-2xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 uppercase tracking-tighter font-black text-red-500">
+              <AlertCircle size={20} /> Konfirmasi Hapus
+            </DialogTitle>
+            <DialogDescription className="text-zinc-400 text-xs mt-2">
+              Apakah Anda yakin ingin menghapus <span className="text-white font-bold">{deletingEmp?.name}</span>? 
+              Aksi ini akan menghapus data dari Database lokal dan memori Mesin Hikvision secara permanen.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="mt-6 flex gap-2">
+            <Button variant="ghost" className="text-zinc-400 hover:text-white" onClick={() => setDeleteOpen(false)}>Batal</Button>
+            <Button 
+              className="bg-red-600 hover:bg-red-500 text-white font-bold"
+              onClick={confirmDelete}
+              disabled={isDeleting}
+            >
+              {isDeleting ? "MENGHAPUS..." : "YA, HAPUS DATA"}
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     </div>
