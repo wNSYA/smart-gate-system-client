@@ -32,7 +32,6 @@ import {
 export function AppSidebar() {
   const pathname = usePathname();
   
-  // FIXED: Added /dashboard to the startsWith check
   const isAccessRoute = pathname.startsWith("/dashboard/kontrol-akses");
 
   return (
@@ -63,7 +62,6 @@ export function AppSidebar() {
                   isActive={pathname === "/dashboard"}
                   className="text-slate-400 hover:bg-white/5 hover:text-white data-[active=true]:bg-white/10 data-[active=true]:text-white"
                 >
-                  {/* href was already correct here */}
                   <Link href="/dashboard">
                     <LayoutDashboard className="h-4 w-4" />
                     <span>Dashboard</span>
@@ -78,7 +76,6 @@ export function AppSidebar() {
                   isActive={pathname === "/dashboard/alarm"}
                   className="h-auto items-start py-2 text-slate-400 hover:bg-white/5 hover:text-white data-[active=true]:bg-white/10 data-[active=true]:text-white"
                 >
-                  {/* FIXED: Added /dashboard/ to href */}
                   <Link href="/dashboard/alarm">
                     <TriangleAlert className="mt-0.5 h-4 w-4 flex-shrink-0" />
                     <span className="leading-snug">
@@ -108,7 +105,6 @@ export function AppSidebar() {
                           isActive={pathname === "/dashboard/kontrol-akses/karyawan"}
                           className="text-slate-400 hover:bg-white/5 hover:text-white data-[active=true]:text-white data-[active=true]:font-semibold"
                         >
-                          {/* FIXED: Added /dashboard/ to href */}
                           <Link href="/dashboard/kontrol-akses/karyawan">Karyawan</Link>
                         </SidebarMenuSubButton>
                       </SidebarMenuSubItem>
@@ -119,7 +115,6 @@ export function AppSidebar() {
                           isActive={pathname === "/dashboard/kontrol-akses/tamu"}
                           className="text-slate-400 hover:bg-white/5 hover:text-white data-[active=true]:text-white data-[active=true]:font-semibold"
                         >
-                          {/* FIXED: Added /dashboard/ to href */}
                           <Link href="/dashboard/kontrol-akses/tamu">Tamu</Link>
                         </SidebarMenuSubButton>
                       </SidebarMenuSubItem>
@@ -130,8 +125,17 @@ export function AppSidebar() {
                           isActive={pathname === "/dashboard/kontrol-akses/darurat"}
                           className="text-slate-400 hover:bg-white/5 hover:text-white data-[active=true]:bg-red-600 data-[active=true]:text-white data-[active=true]:font-semibold hover:data-[active=true]:bg-red-700"
                         >
-                          {/* FIXED: Added /dashboard/ to href */}
                           <Link href="/dashboard/kontrol-akses/darurat">Kondisi Darurat</Link>
+                        </SidebarMenuSubButton>
+                      </SidebarMenuSubItem>
+
+                      <SidebarMenuSubItem>
+                        <SidebarMenuSubButton
+                          asChild
+                          isActive={pathname === "/dashboard/kontrol-akses/kontrol-gerbang"}
+                          className="text-slate-400 hover:bg-white/5 hover:text-white data-[active=true]:text-white data-[active=true]:font-semibold"
+                        >
+                          <Link href="/dashboard/kontrol-akses/kontrol-gerbang">Kontrol Gerbang</Link>
                         </SidebarMenuSubButton>
                       </SidebarMenuSubItem>
                     </SidebarMenuSub>
