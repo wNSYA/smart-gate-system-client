@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback, useMemo } from "react";
-import { History, Search, Download, Wifi, WifiOff, AlertTriangle, Eye, CheckCircle2, XCircle, Info, TrendingUp, LogIn, LogOut, Calendar, ArrowLeftRight } from "lucide-react";
+import { History, Search, Download, Wifi, WifiOff, AlertTriangle, Eye, CheckCircle2, XCircle, Info, TrendingUp, LogIn, LogOut, Calendar, ArrowLeftRight, UserPlus, Upload, Settings } from "lucide-react";
 import { io } from "socket.io-client";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -13,6 +13,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import Link from "next/link";
 
 // --- Types ---
 interface GateStatus {
@@ -42,12 +43,16 @@ interface KaryawanStats {
   anomalies: number;
   hourlyGraph: Array<{ hour: string; in: number; out: number; anomaly: number }>;
   details: {
-    movements: Array<{ id: string; name: string; time: string; gate: string; direction: string; statusLabel: string; snapshot_path: string | null; person?: any }>;
+    movements: Array<{ id: string; name: string; events: any[]; lastActivity: string }>;
     anomalies: Array<{ id: string; name: string; time: string; gate: string; type: string; method: string; statusLabel: string; snapshot_path: string | null; person?: any }>;
   }
 }
 
 // --- Helpers ---
+const getTodayWIB = () => {
+  return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' });
+};
+
 const formatWIB = (dateStr: string | Date): string => {
   return new Date(dateStr).toLocaleTimeString("id-ID", {
     hour: "2-digit",
@@ -86,11 +91,19 @@ export default function KaryawanPage() {
   const [gateStatuses, setGateStatuses] = useState<GateStatus[]>([]);
   const [loading, setLoading] = useState(true);
 
+  // Dialog States
   const [verifOpen, setVerifOpen] = useState(false);
   const [selectedLog, setSelectedLog] = useState<any | null>(null);
+  const [regOpen, setRegOpen] = useState(false);
 
+  // Registration Form State
+  const [regForm, setRegForm] = useState({ name: "", employeeNo: "", gender: "unknown" });
+  const [regPhoto, setRegPhoto] = useState<File | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Filters
   const [search, setSearch] = useState("");
-  const [statsDate, setStatsDate] = useState(new Date().toISOString().split('T')[0]);
+  const [statsDate, setStatsDate] = useState(getTodayWIB());
   const [page, setPage] = useState(1);
   const [meta, setMeta] = useState({ total: 0, page: 1, lastPage: 1 });
 
@@ -149,6 +162,44 @@ export default function KaryawanPage() {
     window.open(`${apiUrl}/statistics/karyawan/export?startDate=${statsDate}&endDate=${statsDate}&search=${search}&token=${token}`, '_blank');
   };
 
+  const handleRegister = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!regPhoto) return alert("Pilih foto terlebih dahulu");
+    
+    setIsSubmitting(true);
+    try {
+      const token = getAuthToken();
+      const apiUrl = process.env.NEXT_PUBLIC_API_URL;
+      const formData = new FormData();
+      formData.append("name", regForm.name);
+      formData.append("employeeNo", regForm.employeeNo);
+      formData.append("gender", regForm.gender);
+      formData.append("photo", regPhoto);
+
+      const res = await fetch(`${apiUrl}/employees/register`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+        body: formData,
+      });
+
+      if (res.ok) {
+        alert("Karyawan berhasil didaftarkan ke Database dan Hardware!");
+        setRegOpen(false);
+        setRegForm({ name: "", employeeNo: "", gender: "unknown" });
+        setRegPhoto(null);
+        fetchStats(); 
+      } else {
+        const errData = await res.json();
+        alert(`Gagal daftar: ${errData.message}`);
+      }
+    } catch (err) {
+      console.error(err);
+      alert("Terjadi kesalahan jaringan. Pastikan backend sudah di-restart.");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
   useEffect(() => {
     const init = async () => {
       setLoading(true);
@@ -168,7 +219,7 @@ export default function KaryawanPage() {
   const maxActivity = useMemo(() => {
     if (!stats?.hourlyGraph) return 0;
     const totals = stats.hourlyGraph.map(h => h.in + h.out + h.anomaly);
-    return Math.max(...totals, 5); // Minimum 5 to avoid zero-division and look good
+    return Math.max(...totals, 5);
   }, [stats]);
 
   if (loading && !stats) return <div className="p-6 text-white animate-pulse font-mono tracking-tighter">INITIALIZING SYSTEM...</div>;
@@ -189,6 +240,20 @@ export default function KaryawanPage() {
                   onChange={(e) => { setStatsDate(e.target.value); setPage(1); }}
                   className="bg-transparent text-xs text-zinc-300 outline-none cursor-pointer font-bold"
                 />
+             </div>
+             <div className="flex gap-2 ml-4">
+                <Button 
+                  size="sm" 
+                  className="bg-blue-600 hover:bg-blue-500 text-white rounded-xl gap-2 shadow-lg shadow-blue-900/20"
+                  onClick={() => setRegOpen(true)}
+                >
+                  <UserPlus size={14} /> Pendaftaran
+                </Button>
+                <Link href="/dashboard/management/karyawan">
+                  <Button variant="outline" size="sm" className="bg-zinc-900 border-zinc-800 text-zinc-300 rounded-xl gap-2">
+                    <Settings size={14} /> Kelola Database
+                  </Button>
+                </Link>
              </div>
           </div>
         </div>
@@ -254,7 +319,13 @@ export default function KaryawanPage() {
             const inH = (h.in / maxActivity) * 100;
             const outH = (h.out / maxActivity) * 100;
             const anoH = (h.anomaly / maxActivity) * 100;
-            const isActive = new Date().getHours() === idx && statsDate === new Date().toISOString().split('T')[0];
+            
+            // Fix: Strict matching for active hour based on WIB strings
+            const nowWIB = new Date();
+            const currentHourStr = nowWIB.toLocaleTimeString('en-GB', { hour: '2-digit', timeZone: 'Asia/Jakarta' }) + ':00';
+            const todayWIB = getTodayWIB();
+            
+            const isActive = (h.hour === currentHourStr && statsDate === todayWIB);
 
             return (
               <div key={idx} className="flex-1 flex flex-col items-center group relative h-full">
@@ -278,6 +349,7 @@ export default function KaryawanPage() {
 
       {/* ─── Detail Lists Boxes ─── */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        {/* Box Pergerakan Gabungan (IN & OUT) */}
         <div className="rounded-2xl bg-[#1a2233] border border-zinc-800 shadow-lg overflow-hidden flex flex-col h-[450px]">
           <div className="p-4 border-b border-zinc-800 bg-zinc-900/30 flex items-center justify-between">
             <div className="flex items-center gap-2">
@@ -289,17 +361,28 @@ export default function KaryawanPage() {
           <div className="flex-1 overflow-y-auto p-4 space-y-3 custom-scrollbar">
             {stats?.details?.movements && stats.details.movements.length > 0 ? (
               stats.details.movements.map((p, idx) => (
-                <div key={`${p.id}-${idx}`} className="flex items-center justify-between p-3 bg-zinc-900/80 border border-zinc-800 rounded-xl hover:bg-zinc-800 transition-all group">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className={`p-2 rounded-lg ${p.direction === 'IN' ? 'bg-emerald-500/10' : 'bg-blue-500/10'}`}>
-                      {p.direction === 'IN' ? <LogIn size={14} className="text-emerald-500" /> : <LogOut size={14} className="text-blue-500" />}
+                <div key={`${p.id}-${idx}`} className="flex flex-col p-3 bg-zinc-900/80 border border-zinc-800 rounded-xl hover:bg-zinc-800 transition-all group">
+                  <div className="flex items-center justify-between mb-3 pb-2 border-b border-zinc-800/50">
+                    <div className="flex items-center gap-3 min-w-0">
+                       <div className="h-8 w-8 rounded-full bg-blue-500/10 flex items-center justify-center border border-blue-500/20">
+                          <p className="text-[10px] font-bold text-blue-400">{p.name?.substring(0,1)}</p>
+                       </div>
+                       <div className="min-w-0">
+                          <p className="text-sm font-bold text-zinc-200 truncate group-hover:text-white">{p.name}</p>
+                       </div>
                     </div>
-                    <div className="min-w-0">
-                      <p className="text-sm font-bold text-zinc-200 truncate group-hover:text-white">{p.name}</p>
-                      <p className="text-[10px] text-zinc-500 font-mono truncate">{p.gate}</p>
-                    </div>
+                    <Badge variant="outline" className="bg-zinc-900 text-[9px] text-zinc-400 border-zinc-800">{p.events.length} Aktifitas</Badge>
                   </div>
-                  <p className="text-[10px] font-mono text-zinc-400 bg-zinc-900 px-2 py-1 rounded-md border border-zinc-800 shadow-sm">{formatWIB(p.time)}</p>
+                  
+                  {/* Timeline of events for this person */}
+                  <div className="flex flex-wrap gap-2">
+                    {p.events.map((ev: any, evIdx: number) => (
+                      <div key={evIdx} className="flex items-center gap-1.5 px-2 py-1 bg-zinc-950 border border-zinc-800 rounded-md">
+                        {ev.direction === 'IN' ? <LogIn size={10} className="text-emerald-500" /> : <LogOut size={10} className="text-blue-500" />}
+                        <span className="text-[10px] font-mono text-zinc-300">{formatWIB(ev.time)}</span>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               ))
             ) : (
@@ -308,6 +391,7 @@ export default function KaryawanPage() {
           </div>
         </div>
 
+        {/* Box Anomali */}
         <div className="rounded-2xl bg-[#1a2233] border border-zinc-800 shadow-lg overflow-hidden flex flex-col h-[450px]">
           <div className="p-4 border-b border-zinc-800 bg-zinc-900/30 flex items-center justify-between">
             <div className="flex items-center gap-2">
@@ -371,7 +455,7 @@ export default function KaryawanPage() {
               <tr className="text-zinc-500 text-[11px] uppercase tracking-wider border-b border-zinc-800/50 font-bold">
                 <th className="pb-3 pl-2 text-center w-20">Arah</th>
                 <th className="pb-3">Waktu (WIB)</th>
-                <th className="pb-3">Identitas Karyawan</th>
+                <th className="pb-3">Karyawan</th>
                 <th className="pb-3">Lokasi Gate</th>
                 <th className="pb-3 text-center">Status Akses</th>
                 <th className="pb-3 text-right pr-2 w-16">Aksi</th>
@@ -426,6 +510,81 @@ export default function KaryawanPage() {
           </div>
         </div>
       </div>
+
+      {/* --- Registration Dialog --- */}
+      <Dialog open={regOpen} onOpenChange={setRegOpen}>
+        <DialogContent className="bg-[#1a2233] border-zinc-800 text-white max-w-md shadow-2xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 uppercase tracking-tighter font-black">
+              <UserPlus className="text-blue-500" size={20} /> Pendaftaran Karyawan
+            </DialogTitle>
+          </DialogHeader>
+          <form onSubmit={handleRegister} className="space-y-4 mt-6">
+            <div className="space-y-2">
+              <label className="text-[10px] font-bold uppercase text-zinc-500 tracking-widest ml-1">Nama Lengkap</label>
+              <Input 
+                value={regForm.name}
+                onChange={(e) => setRegForm({...regForm, name: e.target.value})}
+                placeholder="Nama sesuai KTP"
+                className="bg-zinc-950 border-zinc-800 focus:ring-blue-500 py-6 rounded-xl"
+                required
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-4">
+              <div className="space-y-2">
+                <label className="text-[10px] font-bold uppercase text-zinc-500 tracking-widest ml-1">Employee ID</label>
+                <Input 
+                  value={regForm.employeeNo}
+                  onChange={(e) => setRegForm({...regForm, employeeNo: e.target.value})}
+                  placeholder="ID Unik"
+                  className="bg-zinc-950 border-zinc-800 focus:ring-blue-500 py-6 rounded-xl"
+                  required
+                />
+              </div>
+              <div className="space-y-2">
+                <label className="text-[10px] font-bold uppercase text-zinc-500 tracking-widest ml-1">Jenis Kelamin</label>
+                <select 
+                  value={regForm.gender}
+                  onChange={(e) => setRegForm({...regForm, gender: e.target.value})}
+                  className="w-full bg-zinc-950 border border-zinc-800 text-sm rounded-xl py-3 px-3 outline-none focus:ring-2 focus:ring-blue-500 transition-all"
+                >
+                  <option value="unknown">Pilih...</option>
+                  <option value="male">Laki-laki</option>
+                  <option value="female">Perempuan</option>
+                </select>
+              </div>
+            </div>
+            <div className="space-y-2">
+              <label className="text-[10px] font-bold uppercase text-zinc-500 tracking-widest ml-1">Foto Biometrik (Wajah)</label>
+              <label className="flex flex-col items-center justify-center w-full h-40 border-2 border-dashed border-zinc-800 rounded-2xl cursor-pointer hover:bg-zinc-900/50 hover:border-blue-500/50 transition-all group">
+                <div className="flex flex-col items-center justify-center pt-5 pb-6">
+                  {regPhoto ? (
+                    <div className="text-center">
+                      <CheckCircle2 className="w-10 h-10 mb-2 text-emerald-500 mx-auto" />
+                      <p className="text-xs text-zinc-300 font-bold">{regPhoto.name}</p>
+                      <p className="text-[10px] text-zinc-500 mt-1 uppercase">Klik untuk mengganti</p>
+                    </div>
+                  ) : (
+                    <>
+                      <Upload className="w-10 h-10 mb-3 text-zinc-700 group-hover:text-blue-500 transition-colors" />
+                      <p className="text-xs text-zinc-500 font-medium">Klik untuk upload foto JPG/PNG</p>
+                      <p className="text-[9px] text-zinc-600 mt-1 uppercase">Pastikan wajah tegak & pencahayaan cukup</p>
+                    </>
+                  )}
+                </div>
+                <input type="file" className="hidden" accept="image/*" onChange={(e) => setRegPhoto(e.target.files?.[0] || null)} />
+              </label>
+            </div>
+            <Button 
+              type="submit" 
+              disabled={isSubmitting}
+              className="w-full bg-blue-600 hover:bg-blue-500 text-white font-black py-7 rounded-2xl mt-4 shadow-xl shadow-blue-950/20 active:scale-95 transition-all"
+            >
+              {isSubmitting ? "MENYINKRONKAN KE HARDWARE..." : "DAFTARKAN KARYAWAN"}
+            </Button>
+          </form>
+        </DialogContent>
+      </Dialog>
 
       {/* Global Verification Dialog */}
       <Dialog open={verifOpen} onOpenChange={setVerifOpen}>
