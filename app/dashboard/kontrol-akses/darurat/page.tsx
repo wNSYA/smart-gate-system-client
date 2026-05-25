@@ -60,7 +60,7 @@ function occupantBadgeClass(status: VisitStatus) {
 function getStatusLabel(status: VisitStatus) {
   switch (status) {
     case "EMERGENCY": return "Belum Ditemukan";
-    case "EVACUATED": return "Evakuasi Aman";
+    case "EVACUATED": return "Evakuasi";
     default: return status;
   }
 }
@@ -94,7 +94,7 @@ function OccupantRow({
               className="hover:bg-white/10 focus:bg-white/10 focus:text-emerald-400 cursor-pointer font-semibold"
               onClick={() => onStatusChange(visit.id, "EVACUATED")}
             >
-              Tandai: Evakuasi Aman
+              Tandai: Evakuasi
             </DropdownMenuItem>
             <DropdownMenuItem 
               className="hover:bg-white/10 focus:bg-white/10 focus:text-red-400 cursor-pointer font-semibold"
@@ -321,7 +321,7 @@ export default function KondisiDaruratPage() {
             <Building2 className={`h-6 w-6 ${isEmergency ? "text-red-500" : "text-emerald-400"}`} strokeWidth={1.5} />
           </div>
           <p className={`text-5xl font-bold ${isEmergency ? "text-red-500" : "text-emerald-400"}`}>
-            {isEmergency ? "DARURAT" : "Aman"}
+            {isEmergency ? "Darurat" : "Normal"}
           </p>
         </div>
 
@@ -383,7 +383,7 @@ export default function KondisiDaruratPage() {
                 onCheckedChange={() => toggleFilter("Safe")}
                 className="border-zinc-500 data-[state=checked]:bg-emerald-500 data-[state=checked]:border-emerald-500" 
               />
-              Evakuasi Aman
+              Evakuasi
             </label>
           </div>
         )}
