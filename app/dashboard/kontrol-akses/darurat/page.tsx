@@ -1,271 +1,438 @@
 "use client";
 
-import { useEffect, useState, useMemo } from "react";
-import { Building2, Shield, Users, Search, Filter, AlertTriangle, ChevronDown, Check, ArrowLeft } from "lucide-react";
-import { io } from "socket.io-client";
+import { useState, useMemo, useRef, useEffect, useCallback } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
+import { Building2, ChevronDown, Filter, Search, Users } from "lucide-react";
+import { io, Socket } from "socket.io-client";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 
-// ─── Types ──────────────────────────────────────────────────────────────────
-interface Resident {
+// ─── Types & Data ────────────────────────────────────────────────────────────
+type VisitStatus = "ACTIVE" | "COMPLETED" | "EXPIRED_SYSTEM" | "EMERGENCY" | "EVACUATED";
+
+interface Visit {
   id: string;
+  person_id: string;
+  person: { name: string };
+  status: VisitStatus;
+  entry_time: string | null;
+  exit_time: string | null;
+}
+
+interface Gate {
+  id: string;
+  device_id: string;
   name: string;
-  status: "INSIDE" | "OUTSIDE" | "UNKNOWN";
+  isOnline: boolean;
+  displayStatus: string;
+  lastSyncedAt: string | null;
+  direction: string;
 }
 
-interface EmergencyStats {
-  buildingStatus: string;
-  occupancy: number;
-  residents: Resident[];
-  gates: { id: string; name: string; status: "OPEN" | "CLOSED" | "OFFLINE" }[];
+// ─── Helpers ─────────────────────────────────────────────────────────────────
+function getCookie(name: string) {
+  if (typeof document === "undefined") return null;
+  const value = `; ${document.cookie}`;
+  const parts = value.split(`; ${name}=`);
+  if (parts.length === 2) return parts.pop()?.split(";").shift();
+  return null;
 }
 
-// ─── Sub-Components ─────────────────────────────────────────────────────────
+function occupantBadgeClass(status: VisitStatus) {
+  switch (status) {
+    case "EMERGENCY":
+      return "bg-red-500 text-white hover:bg-red-600";
+    case "EVACUATED":
+      return "bg-emerald-500 text-white hover:bg-emerald-600";
+    default:
+      return "bg-[#475569] text-white";
+  }
+}
 
-function GateStatusBadge({ status }: { status: string }) {
-  const configs: Record<string, { color: string }> = {
-    OPEN: { color: "text-emerald-500 bg-emerald-500/10 shadow-[0_0_10px_rgba(16,185,129,0.1)]" },
-    CLOSED: { color: "text-red-500 bg-red-500/10" },
-    OFFLINE: { color: "text-zinc-500 bg-zinc-800" },
-  };
-  const config = configs[status.toUpperCase()] || configs.OFFLINE; 
+function getStatusLabel(status: VisitStatus) {
+  switch (status) {
+    case "EMERGENCY": return "Belum Ditemukan";
+    case "EVACUATED": return "Evakuasi Aman";
+    default: return status;
+  }
+}
+
+// ─── Components ──────────────────────────────────────────────────────────────
+function OccupantRow({ 
+  visit, 
+  onStatusChange,
+  isEmergency
+}: { 
+  visit: Visit; 
+  onStatusChange: (id: string, newStatus: VisitStatus) => void;
+  isEmergency: boolean;
+}) {
   return (
-    <Badge className={`border-none px-4 py-1 rounded-lg text-[10px] font-black uppercase tracking-widest ${config.color}`}>
-      {status}
-    </Badge>
-  );
-}
-
-function StatusBadge({ status }: { status: "INSIDE" | "OUTSIDE" | "UNKNOWN" }) {
-  const configs = {
-    INSIDE: { label: "Dalam", color: "bg-red-600 text-white" },
-    OUTSIDE: { label: "Keluar", color: "bg-emerald-500 text-white" },
-    UNKNOWN: { label: "Tidak Dik", color: "bg-slate-800 text-zinc-400" },
-  };
-  const config = configs[status];
-  return (
-    <div className={`flex items-center gap-2 px-3 py-1.5 rounded-lg font-bold text-[11px] min-w-[90px] justify-between ${config.color}`}>
-      <span>{config.label}</span>
-      <ChevronDown size={12} className="opacity-60" />
+    <div className="flex items-center justify-between rounded-xl bg-[#1e2a3b] px-5 py-4 h-full">
+      <span className="text-sm font-semibold text-white">{visit.person?.name || "Unknown"}</span>
+      
+      {isEmergency && (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Badge 
+              className={`flex items-center gap-1 rounded-md px-3 py-1 text-xs font-bold cursor-pointer transition-colors border-none ${occupantBadgeClass(visit.status)}`}
+            >
+              {getStatusLabel(visit.status)}
+              <ChevronDown className="h-3 w-3 ml-1" />
+            </Badge>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="border-[#2a3547] bg-[#1e2636] text-white">
+            <DropdownMenuItem 
+              className="hover:bg-white/10 focus:bg-white/10 focus:text-emerald-400 cursor-pointer font-semibold"
+              onClick={() => onStatusChange(visit.id, "EVACUATED")}
+            >
+              Tandai: Evakuasi Aman
+            </DropdownMenuItem>
+            <DropdownMenuItem 
+              className="hover:bg-white/10 focus:bg-white/10 focus:text-red-400 cursor-pointer font-semibold"
+              onClick={() => onStatusChange(visit.id, "EMERGENCY")}
+            >
+              Tandai: Belum Ditemukan
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
     </div>
   );
 }
 
-// ─── Main Page ──────────────────────────────────────────────────────────────
+// ─── Page ────────────────────────────────────────────────────────────────────
 export default function KondisiDaruratPage() {
-  const [data, setData] = useState<EmergencyStats | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [isSimulatedFire, setIsSimulatedFire] = useState(false);
-  const [showFullList, setShowFullList] = useState(false);
+  const [isEmergency, setIsEmergency] = useState(false);
+  const [visitList, setVisitList] = useState<Visit[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+
+  // Search & Filters
   const [searchQuery, setSearchQuery] = useState("");
-  
-  const [filters, setFilters] = useState({
-    OUTSIDE: true,
-    INSIDE: true,
-    UNKNOWN: true
+  const [showFilters, setShowFilters] = useState(false);
+  const [activeFilters, setActiveFilters] = useState({
+    Missing: false,
+    Safe: false,
   });
+  const parentRef = useRef<HTMLDivElement>(null);
 
-  const fetchEmergencyData = async () => {
+  const API_URL = process.env.NEXT_PUBLIC_API_URL || "";
+
+  // ─── Gate Control ───
+  const controlAllGates = useCallback(async (action: "alwaysOpen" | "close") => {
+    const token = getCookie("token");
     try {
-      const token = document.cookie.split("; ").find((row) => row.startsWith("token="))?.split("=")[1];
-      const apiUrl = process.env.NEXT_PUBLIC_API_URL;
-      if (!apiUrl) throw new Error("API URL is not defined");
-
-      const res = await fetch(`${apiUrl}/statistics/darurat`, {
+      const res = await fetch(`${API_URL}/gate-monitor/status`, {
         headers: { Authorization: `Bearer ${token}` },
       });
+      const gates: Gate[] = await res.json();
 
-      if (!res.ok) {
-        const errorMsg = await res.json();
-        throw new Error(errorMsg.message || "Gagal mengambil data darurat");
+      await Promise.allSettled(
+        gates.map((gate) =>
+          fetch(`${API_URL}/gate-control/${gate.device_id}/command`, {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${token}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ action }),
+          })
+        )
+      );
+    } catch (error) {
+      console.error("Failed to control gates:", error);
+    }
+  }, [API_URL]);
+
+  // ─── API Methods ───
+  const fetchVisits = useCallback(async () => {
+    try {
+      const token = getCookie("token");
+      const res = await fetch(`${API_URL}/visits/scroll?limit=500`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      const json = await res.json();
+      
+      if (json.data) {
+        const activeOccupants = json.data.filter((v: Visit) => 
+          v.status === "ACTIVE" || v.status === "EMERGENCY" || v.status === "EVACUATED"
+        );
+        
+        setVisitList(activeOccupants);
+        
+        const hasEmergencies = activeOccupants.some((v: Visit) => v.status === "EMERGENCY");
+        setIsEmergency(hasEmergencies);
       }
-
-      const result = await res.json();
-      setData(result);
-    } catch (err: any) {
-      console.error(err);
-      setError(err.message);
+    } catch (error) {
+      console.error("Failed to fetch visits:", error);
     } finally {
-      setLoading(false);
+      setIsLoading(false);
+    }
+  }, [API_URL]);
+
+  const toggleEmergencyState = async () => {
+    const token = getCookie("token");
+    const isResolving = isEmergency;
+    const endpoint = isResolving ? "/visits/emergency/resolve" : "/visits/emergency/trigger-all";
+    const gateAction = isResolving ? "close" : "alwaysOpen";
+
+    try {
+      await Promise.all([
+        fetch(`${API_URL}${endpoint}`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${token}` },
+        }),
+        controlAllGates(gateAction),
+      ]);
+      // State updates automatically via WebSockets
+    } catch (error) {
+      console.error("Failed to toggle emergency:", error);
     }
   };
 
+  const handleStatusChange = async (id: string, newStatus: VisitStatus) => {
+    const token = getCookie("token");
+    try {
+      // Optimistic update
+      setVisitList((prev) => prev.map((v) => v.id === id ? { ...v, status: newStatus } : v));
+
+      await fetch(`${API_URL}/visits/${id}/status`, {
+        method: "PATCH",
+        headers: { 
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({ status: newStatus })
+      });
+    } catch (error) {
+      console.error("Failed to update status:", error);
+      fetchVisits();
+    }
+  };
+
+  // ─── WebSocket Setup ───
   useEffect(() => {
-    fetchEmergencyData();
-    const token = document.cookie
-      .split("; ")
-      .find((row) => row.startsWith("token="))
-      ?.split("=")[1];
+    fetchVisits();
 
-    const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
-    const socket = io(apiUrl, {
-      auth: {
-        token: `Bearer ${token}`,
-      },
+    const token = getCookie("token");
+    if (!token) return;
+
+    const socket: Socket = io(API_URL, {
+      auth: { token: `Bearer ${token}` }
     });
-    socket.on("events_updated", fetchEmergencyData);
-    return () => { socket.disconnect(); };
-  }, []);
 
-  const currentStatus = isSimulatedFire ? "Kebakaran" : (data?.buildingStatus || "Normal");
-  const isEmergency = currentStatus === "Kebakaran";
+    socket.on("new_visit", (newVisit: Visit) => {
+      if (newVisit.status === "ACTIVE") {
+        setVisitList((prev) => [newVisit, ...prev]);
+      }
+    });
 
-  const filteredResidents = useMemo(() => {
-    if (!data) return [];
-    return data.residents.filter(r => {
-      const matchesSearch = r.name.toLowerCase().includes(searchQuery.toLowerCase());
-      const matchesFilter = filters[r.status];
+    socket.on("visit_status_changed", (updatedVisit: Visit) => {
+      setVisitList((prev) =>
+        prev.map((v) => (v.id === updatedVisit.id ? updatedVisit : v))
+      );
+    });
+
+    socket.on("bulk_visits_updated", (emergencyVisits: Visit[]) => {
+      setIsEmergency(true);
+      setVisitList((prev) =>
+        prev.map((v) => {
+          const updated = emergencyVisits.find((ev) => ev.id === v.id);
+          return updated ? updated : v;
+        })
+      );
+    });
+
+    socket.on("emergency_resolved", () => {
+      setIsEmergency(false);
+      fetchVisits();
+    });
+
+    return () => {
+      socket.disconnect();
+    };
+  }, [API_URL, fetchVisits]);
+
+  // ─── Calculations & Filtering ───
+  const totalDiDalam = visitList.filter(
+    (v) => v.status === "ACTIVE" || v.status === "EMERGENCY"
+  ).length;
+
+  const filteredVisits = useMemo(() => {
+    return visitList.filter((visit) => {
+      const name = visit.person?.name || "";
+      const matchesSearch = name.toLowerCase().includes(searchQuery.toLowerCase());
+      
+      let matchesFilter = true;
+      
+      if (isEmergency && (activeFilters.Missing || activeFilters.Safe)) {
+        const isMissing = visit.status === "EMERGENCY";
+        const isSafe = visit.status === "EVACUATED";
+        
+        if (isMissing && !activeFilters.Missing) matchesFilter = false;
+        if (isSafe && !activeFilters.Safe) matchesFilter = false;
+      }
+
       return matchesSearch && matchesFilter;
     });
-  }, [data, searchQuery, filters]);
+  }, [visitList, searchQuery, activeFilters, isEmergency]);
 
-  if (loading) return <div className="p-6 text-white text-center mt-10 animate-pulse font-bold text-sm tracking-widest uppercase">Connecting to system...</div>;
-  if (error) return <div className="p-6 text-red-500 font-bold bg-red-500/10 rounded-2xl border border-red-500/20">ERROR: {error}</div>;
+  const toggleFilter = (key: keyof typeof activeFilters) => {
+    setActiveFilters((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
 
-  // VIEW 3: DAFTAR LENGKAP
-  if (showFullList) {
-    return (
-      <div className="space-y-6 animate-in fade-in duration-300">
-        <div className="bg-[#1a2233] border border-zinc-800 rounded-2xl p-6 shadow-lg">
-          <h2 className="text-lg font-bold text-zinc-400 mb-6">List Penghuni</h2>
-          
-          <div className="flex items-center gap-3 mb-6">
-            <div className="relative flex-1">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500" size={16} />
-              <input 
-                type="text" 
-                placeholder="Search" 
-                className="w-full bg-[#111827] border border-zinc-800 rounded-xl py-2.5 pl-10 pr-4 text-sm text-white focus:outline-none"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-              />
-            </div>
-            <button className="bg-[#1a2233] border border-zinc-800 px-4 py-2.5 rounded-xl text-white text-sm font-bold flex items-center gap-2 hover:bg-zinc-800">
-              <Filter size={16} /> Filter
-            </button>
-          </div>
+  // ─── Virtualizer Setup ───
+  const rowVirtualizer = useVirtualizer({
+    count: filteredVisits.length,
+    getScrollElement: () => parentRef.current,
+    estimateSize: () => 68,
+    overscan: 5,
+  });
 
-          <div className="flex flex-wrap gap-6 mb-6 px-1">
-             {[
-               { label: 'Keluar', key: 'OUTSIDE' },
-               { label: 'Masuk', key: 'INSIDE' },
-               { label: 'Tidak Diketahui', key: 'UNKNOWN' }
-             ].map((f) => (
-               <label key={f.key} className="flex items-center gap-2.5 cursor-pointer group">
-                 <div className={`w-5 h-5 rounded-md border-2 border-zinc-700 flex items-center justify-center transition-all ${filters[f.key as keyof typeof filters] ? 'bg-blue-600 border-blue-600' : ''}`}>
-                    {filters[f.key as keyof typeof filters] && <Check size={14} className="text-white" strokeWidth={4} />}
-                 </div>
-                 <input 
-                   type="checkbox" className="hidden"
-                   checked={filters[f.key as keyof typeof filters]}
-                   onChange={() => setFilters({...filters, [f.key]: !filters[f.key as keyof typeof filters]})}
-                 />
-                 <span className="text-xs font-bold text-zinc-400">{f.label}</span>
-               </label>
-             ))}
-          </div>
-
-          <div className="space-y-2.5">
-            {filteredResidents.map((r, i) => (
-              <div key={i} className="flex items-center justify-between bg-[#111827]/60 p-4 rounded-xl border border-zinc-800/50 hover:border-zinc-700 transition-all">
-                <span className="text-sm font-bold text-zinc-100">{r.name}</span>
-                <StatusBadge status={r.status} />
-              </div>
-            ))}
-          </div>
-          
-          <button onClick={() => setShowFullList(false)} className="mt-6 flex items-center gap-2 text-xs text-zinc-500 font-bold hover:text-white transition-all">
-            <ArrowLeft size={14} /> Kembali ke Dashboard
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  // VIEW 1 & 2: MAIN DASHBOARD
   return (
-    <div className="space-y-6 animate-in fade-in duration-500">
-      <div className="flex justify-end">
-        <button 
-          onClick={() => setIsSimulatedFire(!isSimulatedFire)} 
-          className="text-[9px] text-zinc-600 font-bold uppercase tracking-widest hover:text-zinc-400"
+    <div className="max-w-5xl">
+      {/* ACTION CONTROLS */}
+      <div className="mb-6 flex items-center justify-between rounded-lg border border-dashed border-zinc-600 p-4">
+        <p className="text-sm text-zinc-400">Security Dashboard Controls:</p>
+        <Button 
+          variant={isEmergency ? "outline" : "destructive"}
+          className={isEmergency ? "text-emerald-500 border-emerald-500 hover:bg-emerald-500/10" : ""}
+          onClick={toggleEmergencyState}
         >
-          {isEmergency ? "Stop Simulation" : "Simulation"}
-        </button>
+          {isEmergency ? "Resolusi Darurat (All Clear)" : "Tandai Darurat Gedung"}
+        </Button>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {/* STATUS GEDUNG */}
-        <div className="bg-[#1a2233] border border-zinc-800 rounded-2xl p-6 shadow-lg transition-all">
-          <div className="flex justify-between items-start mb-6">
-            <h3 className={`text-sm font-bold uppercase ${isEmergency ? "text-red-500" : "text-emerald-400"}`}>Status Gedung</h3>
-            <div className={`p-2 rounded-xl ${isEmergency ? "bg-red-500/10" : "bg-emerald-500/10"}`}>
-              <Building2 className={isEmergency ? "text-red-500" : "text-emerald-400"} size={22} />
-            </div>
+      {/* Stat cards */}
+      <div className="mb-4 grid grid-cols-2 gap-4">
+        <div className="rounded-2xl bg-[#1a2233] p-6">
+          <div className="mb-6 flex items-start justify-between">
+            <p className={`text-base font-semibold ${isEmergency ? "text-red-400" : "text-emerald-400"}`}>
+              Status Gedung
+            </p>
+            <Building2 className={`h-6 w-6 ${isEmergency ? "text-red-500" : "text-emerald-400"}`} strokeWidth={1.5} />
           </div>
-          <p className={`text-5xl font-black tracking-tight ${isEmergency ? "text-red-600" : "text-emerald-500"}`}>
-            {currentStatus}
+          <p className={`text-5xl font-bold ${isEmergency ? "text-red-500" : "text-emerald-400"}`}>
+            {isEmergency ? "DARURAT" : "Aman"}
           </p>
         </div>
 
-        {/* OKUPANSI */}
-        <div className="bg-[#1a2233] border border-zinc-800 rounded-2xl p-6 shadow-lg text-white transition-all">
-          <div className="flex justify-between items-start mb-6">
-            <h3 className="text-sm font-bold text-zinc-400 uppercase">
-              {isEmergency ? "Masih didalam gedung" : "Okupansi"}
-            </h3>
-            <div className="p-2 bg-zinc-800/50 rounded-xl">
-              <Users className="text-zinc-400" size={22} />
-            </div>
+        <div className="rounded-2xl bg-[#1a2233] p-6">
+          <div className="mb-6 flex items-start justify-between">
+            <p className="text-base font-semibold text-zinc-400">
+              {isEmergency ? "Belum Dievakuasi" : "Total Okupansi"}
+            </p>
+            <Users className={`h-6 w-6 ${isEmergency ? "text-red-500" : "text-blue-400"}`} strokeWidth={1.5} />
           </div>
-          <p className={`text-5xl font-black ${isEmergency ? "text-red-500" : "text-white"}`}>
-            {data?.occupancy}
+          <p className={`text-5xl font-bold ${isEmergency ? "text-red-500" : "text-white"}`}>
+            {totalDiDalam}
           </p>
         </div>
       </div>
 
-      {/* LIST PENGHUNI (Hanya saat kebakaran) */}
-      {isEmergency && (
-        <div className="bg-[#1a2233] border border-zinc-800 rounded-2xl p-6 shadow-lg animate-in slide-in-from-bottom-4 duration-500">
-          <div className="flex justify-between items-center mb-6">
-            <h3 className="text-lg font-bold text-zinc-400">List Penghuni</h3>
-            <button 
-              onClick={() => setShowFullList(true)}
-              className="bg-[#242d42] hover:bg-zinc-700 text-zinc-200 px-5 py-2 rounded-xl font-bold text-[10px] uppercase tracking-wider"
+      {/* List Penghuni */}
+      <div className="mb-4 rounded-2xl bg-[#1a2233] p-6">
+        <h2 className="text-base font-semibold text-zinc-400 mb-6">Daftar Penghuni Saat Ini</h2>
+
+        {/* Search & Filter Bar */}
+        <div className="flex items-center gap-3 mb-4">
+          <div className="relative flex-1">
+            <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
+            <Input
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Cari nama penghuni/visitor..."
+              className="h-10 w-full rounded-lg border-transparent bg-[#1e2a3b] pl-10 text-sm text-white placeholder:text-zinc-500 focus-visible:ring-1 focus-visible:ring-zinc-600"
+            />
+          </div>
+          
+          {isEmergency && (
+            <Button 
+              variant="secondary" 
+              onClick={() => setShowFilters(!showFilters)}
+              className={`h-10 px-4 transition-colors ${showFilters ? "bg-[#334155] text-white" : "bg-[#1e2a3b] text-white hover:bg-[#2a3547]"}`}
             >
-              Lihat Daftar Lengkap
-            </button>
-          </div>
-          <div className="space-y-2.5">
-            {data?.residents.filter(r => r.status === 'INSIDE').slice(0, 4).map((r, i) => (
-              <div key={i} className="flex items-center justify-between bg-[#111827]/60 p-4 rounded-xl border border-zinc-800/50">
-                <span className="text-sm font-bold text-zinc-100">{r.name}</span>
-                <StatusBadge status={r.status} />
-              </div>
-            ))}
-          </div>
+              <Filter className="h-4 w-4 mr-2" />
+              Filter
+            </Button>
+          )}
         </div>
-      )}
 
-      {/* STATUS GERBANG */}
-      <div className="bg-[#1a2233] border border-zinc-800 rounded-2xl p-6 shadow-lg">
-        <div className="flex justify-between items-start mb-6">
-          <h3 className="text-sm font-bold text-zinc-400 uppercase">Status Gerbang</h3>
-          <Shield className="text-emerald-500 opacity-40" size={22} />
-        </div>
-        <div className="space-y-2.5">
-          {data?.gates.map((gate, i) => (
-            <div key={i} className="flex items-center justify-between bg-[#111827]/40 p-4 rounded-xl border border-zinc-800/50 group hover:border-zinc-700 transition-all">
-              <div className="flex items-center gap-4">
-                <div className={`h-2.5 w-2.5 rounded-full ${
-                  gate.status === "OPEN" ? "bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.5)]" : 
-                  gate.status === "CLOSED" ? "bg-red-500" : "bg-zinc-600"
-                }`} />
-                <span className="font-bold text-zinc-100 text-sm uppercase tracking-tight">{gate.name}</span>
-              </div>
-              <GateStatusBadge status={gate.status} />
+        {/* Expandable Filter Tray (Emergency Only) */}
+        {showFilters && isEmergency && (
+          <div className="flex items-center gap-6 rounded-lg bg-[#1e2a3b] px-4 py-3 mb-6">
+            <label className="flex items-center gap-2 cursor-pointer text-sm text-white font-medium">
+              <Checkbox 
+                checked={activeFilters.Missing} 
+                onCheckedChange={() => toggleFilter("Missing")}
+                className="border-zinc-500 data-[state=checked]:bg-red-500 data-[state=checked]:border-red-500" 
+              />
+              Belum Ditemukan
+            </label>
+            <label className="flex items-center gap-2 cursor-pointer text-sm text-white font-medium">
+              <Checkbox 
+                checked={activeFilters.Safe} 
+                onCheckedChange={() => toggleFilter("Safe")}
+                className="border-zinc-500 data-[state=checked]:bg-emerald-500 data-[state=checked]:border-emerald-500" 
+              />
+              Evakuasi Aman
+            </label>
+          </div>
+        )}
+
+        {/* Virtualized Filtered Results List */}
+        <div 
+          ref={parentRef} 
+          className="max-h-[450px] overflow-y-auto pr-2"
+        >
+          {isLoading ? (
+            <div className="py-10 text-center text-zinc-500 text-sm">Loading data...</div>
+          ) : filteredVisits.length > 0 ? (
+            <div
+              style={{
+                height: `${rowVirtualizer.getTotalSize()}px`,
+                width: '100%',
+                position: 'relative',
+              }}
+            >
+              {rowVirtualizer.getVirtualItems().map((virtualRow) => {
+                const visit = filteredVisits[virtualRow.index];
+                
+                return (
+                  <div
+                    key={virtualRow.key}
+                    style={{
+                      position: 'absolute',
+                      top: 0,
+                      left: 0,
+                      width: '100%',
+                      height: `${virtualRow.size}px`,
+                      transform: `translateY(${virtualRow.start}px)`,
+                      paddingBottom: '12px', 
+                    }}
+                  >
+                    <OccupantRow 
+                      visit={visit} 
+                      onStatusChange={handleStatusChange} 
+                      isEmergency={isEmergency} 
+                    />
+                  </div>
+                );
+              })}
             </div>
-          ))}
+          ) : (
+            <div className="py-10 text-center text-zinc-500 text-sm">
+              Gedung kosong.
+            </div>
+          )}
         </div>
       </div>
     </div>
