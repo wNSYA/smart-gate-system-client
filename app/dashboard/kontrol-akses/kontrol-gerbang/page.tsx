@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback, useRef } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   Shield,
   Wifi,
@@ -10,6 +11,9 @@ import {
   ArrowDownToLine,
   ArrowUpFromLine,
   ChevronDown,
+  DoorOpen,
+  DoorClosed,
+  History,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -24,9 +28,6 @@ import { io, Socket } from "socket.io-client";
 // ─── Environment ──────────────────────────────────────────────────────────────
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "";
 
-// Socket.IO must connect to the server origin (no path suffix like /api).
-// e.g. if API_URL is "https://example.com/api", WS_URL becomes "https://example.com"
-// You can also set NEXT_PUBLIC_WS_URL explicitly to override.
 const WS_URL = (() => {
   const raw = process.env.NEXT_PUBLIC_WS_URL ?? API_URL;
   try {
@@ -75,6 +76,14 @@ interface Gate {
   direction: "IN" | "OUT";
 }
 
+interface GateLog {
+  serialNo: string;
+  time: string;
+  minor: number;
+  person?: { name: string };
+  gate?: { name: string };
+}
+
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 function gateDotClass(gate: Gate) {
   return gate.isOnline
@@ -93,6 +102,16 @@ function formatDisplayStatus(raw: string): string {
     .replace("ONLINE (", "Online · ")
     .replace(")", "")
     .replace("OFFLINE", "Offline");
+}
+
+function formatTime(dateString: string) {
+  return new Date(dateString).toLocaleString("id-ID", {
+    day: "2-digit",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
 }
 
 // ─── Components ───────────────────────────────────────────────────────────────
@@ -204,15 +223,102 @@ function GateRow({
   );
 }
 
+function GateLogRow({ log }: { log: GateLog }) {
+  let badgeLabel = "Unknown Event";
+  let badgeColor = "bg-zinc-600/30 text-zinc-300";
+  let iconBg = "bg-zinc-500/15";
+  let Icon = DoorClosed;
+  let iconColor = "text-zinc-400";
+  
+  switch (log.minor) {
+    case 21:
+      badgeLabel = "Gerbang Terbuka (Fisik)";
+      badgeColor = "bg-blue-500/20 text-blue-400";
+      iconBg = "bg-blue-500/15";
+      Icon = DoorOpen;
+      iconColor = "text-blue-400";
+      break;
+    case 22:
+      badgeLabel = "Gerbang Tertutup (Fisik)";
+      break;
+    case 1024: // 0x400
+      badgeLabel = "Buka Gerbang (Remote)";
+      badgeColor = "bg-emerald-500/20 text-emerald-400";
+      iconBg = "bg-emerald-500/15";
+      Icon = DoorOpen;
+      iconColor = "text-emerald-400";
+      break;
+    case 1025: // 0x401
+      badgeLabel = "Tutup Gerbang (Remote)";
+      badgeColor = "bg-orange-500/20 text-orange-400";
+      iconBg = "bg-orange-500/15";
+      Icon = DoorClosed;
+      iconColor = "text-orange-400";
+      break;
+    case 1026: // 0x402
+      badgeLabel = "Selalu Terbuka (Remote)";
+      badgeColor = "bg-purple-500/20 text-purple-400";
+      iconBg = "bg-purple-500/15";
+      Icon = DoorOpen;
+      iconColor = "text-purple-400";
+      break;
+    case 1027: // 0x403
+      badgeLabel = "Selalu Tertutup (Remote)";
+      badgeColor = "bg-red-500/20 text-red-400";
+      iconBg = "bg-red-500/15";
+      Icon = DoorClosed;
+      iconColor = "text-red-400";
+      break;
+  }
+
+  return (
+    <div className="flex items-center justify-between rounded-xl bg-[#1e2a3b] px-5 py-4 h-full">
+      <div className="flex items-center gap-4">
+        <div className={`flex h-10 w-10 items-center justify-center rounded-full ${iconBg}`}>
+          <Icon className={`h-5 w-5 ${iconColor}`} />
+        </div>
+          <div className="flex flex-col justify-center">
+          <span className="text-sm font-semibold text-white">
+            {log.gate?.name || "Unknown Gate"}
+          </span>
+          {/* Only render this span if a person's name actually exists */}
+          {log.person?.name && (
+            <span className="text-xs text-zinc-400 mt-0.5">
+              Oleh: {log.person.name}
+            </span>
+          )}
+        </div>
+      </div>
+      <div className="flex flex-col items-end gap-1">
+        <Badge className={`border-none ${badgeColor}`}>
+          {badgeLabel}
+        </Badge>
+        <span className="text-xs text-zinc-500">{formatTime(log.time)}</span>
+      </div>
+    </div>
+  );
+}
+
 // ─── Page ─────────────────────────────────────────────────────────────────────
 export default function GateStatusPage() {
+  // Gate Status State
   const [gates, setGates] = useState<Gate[]>([]);
   const [gatesLoading, setGatesLoading] = useState(true);
   const [gatesError, setGatesError] = useState<string | null>(null);
   const [commandLoading, setCommandLoading] = useState<string | null>(null);
   const [commandError, setCommandError] = useState<string | null>(null);
+  
+  // WebSocket State
   const [wsConnected, setWsConnected] = useState(false);
   const socketRef = useRef<Socket | null>(null);
+
+  // Gate Logs State
+  const [logs, setLogs] = useState<GateLog[]>([]);
+  const [logsLoading, setLogsLoading] = useState(true);
+  const [isFetchingNextPage, setIsFetchingNextPage] = useState(false);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [hasMoreLogs, setHasMoreLogs] = useState(false);
+  const parentRef = useRef<HTMLDivElement>(null);
 
   // ── 1. Fetch initial gate statuses ──
   useEffect(() => {
@@ -237,12 +343,53 @@ export default function GateStatusPage() {
     fetchStatuses();
   }, []);
 
-  // ── 2. WebSocket connection ──
+  // ── 2. Fetch Gate Logs (Infinite Scroll) ──
+  const fetchLogs = useCallback(async (cursor?: string) => {
+    try {
+      const url = new URL(`${API_URL}/gate-monitor/logs/scroll`);
+      url.searchParams.append("limit", "20");
+      if (cursor) url.searchParams.append("cursor", cursor);
+
+      const res = await fetch(url.toString(), { headers: authHeaders() });
+      if (!res.ok) throw new Error("Failed to fetch logs");
+      
+      const json = await res.json();
+      
+      if (cursor) {
+        setLogs((prev) => [...prev, ...json.data]);
+      } else {
+        setLogs(json.data);
+      }
+      
+      setNextCursor(json.meta.next_cursor);
+      setHasMoreLogs(json.meta.has_more);
+    } catch (err) {
+      console.error("Fetch logs error:", err);
+    } finally {
+      setLogsLoading(false);
+      setIsFetchingNextPage(false);
+    }
+  }, []);
+
+  // Initial Logs Fetch
+  useEffect(() => {
+    fetchLogs();
+  }, [fetchLogs]);
+
+  // Handle Scroll to load more
+  const handleScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    const { scrollTop, scrollHeight, clientHeight } = e.currentTarget;
+    // Trigger fetch if scrolled within 100px of the bottom
+    if (scrollHeight - scrollTop <= clientHeight + 100 && hasMoreLogs && !isFetchingNextPage) {
+      setIsFetchingNextPage(true);
+      fetchLogs(nextCursor!);
+    }
+  };
+
+  // ── 3. WebSocket connection ──
   useEffect(() => {
     const socket = io(WS_URL, {
-      extraHeaders: {
-        Authorization: `Bearer ${getToken()}`,
-      },
+      extraHeaders: { Authorization: `Bearer ${getToken()}` },
       transports: ["polling", "websocket"],
       reconnectionAttempts: 5,
       reconnectionDelay: 2000,
@@ -264,7 +411,7 @@ export default function GateStatusPage() {
     };
   }, []);
 
-  // ── 3. Send gate command ──
+  // ── 4. Send gate command ──
   const sendCommand = useCallback(async (deviceId: string, action: GateAction) => {
     setCommandLoading(deviceId);
     setCommandError(null);
@@ -286,6 +433,14 @@ export default function GateStatusPage() {
       setCommandLoading(null);
     }
   }, []);
+
+  // ── 5. Virtualizer Setup ──
+  const rowVirtualizer = useVirtualizer({
+    count: logs.length,
+    getScrollElement: () => parentRef.current,
+    estimateSize: () => 75,
+    overscan: 5,
+  });
 
   return (
     <div className="max-w-5xl space-y-4">
@@ -312,7 +467,7 @@ export default function GateStatusPage() {
       {/* ── Gate list ── */}
       <div className="rounded-2xl bg-[#1a2233] p-6">
         <div className="mb-6 flex items-start justify-between">
-          <p className="text-base font-semibold text-zinc-400">Status Gerbang</p>
+          <p className="text-base font-semibold text-zinc-400">Kendali & Status Gerbang</p>
           <Shield className="h-6 w-6 text-emerald-400" strokeWidth={1.5} />
         </div>
 
@@ -344,6 +499,66 @@ export default function GateStatusPage() {
             ))}
           </div>
         )}
+      </div>
+
+      {/* ── Gate Logs List ── */}
+      <div className="rounded-2xl bg-[#1a2233] p-6">
+        <div className="mb-6 flex items-start justify-between">
+          <p className="text-base font-semibold text-zinc-400">Log Aktivitas Gerbang</p>
+          <History className="h-6 w-6 text-blue-400" strokeWidth={1.5} />
+        </div>
+
+        <div 
+          ref={parentRef} 
+          onScroll={handleScroll}
+          className="max-h-[450px] overflow-y-auto pr-2"
+        >
+          {logsLoading ? (
+            <div className="flex justify-center py-10 text-zinc-500">
+              <Loader2 className="h-5 w-5 animate-spin" />
+            </div>
+          ) : logs.length > 0 ? (
+            <div
+              style={{
+                height: `${rowVirtualizer.getTotalSize()}px`,
+                width: '100%',
+                position: 'relative',
+              }}
+            >
+              {rowVirtualizer.getVirtualItems().map((virtualRow) => {
+                const log = logs[virtualRow.index];
+                
+                return (
+                  <div
+                    key={virtualRow.key}
+                    style={{
+                      position: 'absolute',
+                      top: 0,
+                      left: 0,
+                      width: '100%',
+                      height: `${virtualRow.size}px`,
+                      transform: `translateY(${virtualRow.start}px)`,
+                      paddingBottom: '12px', 
+                    }}
+                  >
+                    <GateLogRow log={log} />
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="py-10 text-center text-zinc-500 text-sm">
+              Tidak ada log aktivitas gerbang.
+            </div>
+          )}
+          
+          {/* Bottom loading indicator for infinite scroll */}
+          {isFetchingNextPage && (
+            <div className="flex justify-center py-4">
+              <Loader2 className="h-4 w-4 animate-spin text-zinc-500" />
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

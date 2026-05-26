@@ -2,7 +2,7 @@
 
 import { useState, useMemo, useRef, useEffect, useCallback } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { Building2, ChevronDown, Filter, Search, Users } from "lucide-react";
+import { Building2, ChevronDown, Filter, Search, Users, Camera, X, Loader2 } from "lucide-react";
 import { io, Socket } from "socket.io-client";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -25,6 +25,8 @@ interface Visit {
   status: VisitStatus;
   entry_time: string | null;
   exit_time: string | null;
+  entry_snapshot_path: string | null;
+  exit_snapshot_path: string | null;
 }
 
 interface Gate {
@@ -48,12 +50,11 @@ function getCookie(name: string) {
 
 function occupantBadgeClass(status: VisitStatus) {
   switch (status) {
-    case "EMERGENCY":
-      return "bg-red-500 text-white hover:bg-red-600";
-    case "EVACUATED":
-      return "bg-emerald-500 text-white hover:bg-emerald-600";
-    default:
-      return "bg-[#475569] text-white";
+    case "EMERGENCY": return "bg-red-500 text-white hover:bg-red-600";
+    case "EVACUATED": return "bg-emerald-500 text-white hover:bg-emerald-600";
+    case "ACTIVE": return "bg-blue-500 text-white hover:bg-blue-600";
+    case "COMPLETED": return "bg-zinc-600 text-white hover:bg-zinc-700";
+    default: return "bg-[#475569] text-white";
   }
 }
 
@@ -61,50 +62,149 @@ function getStatusLabel(status: VisitStatus) {
   switch (status) {
     case "EMERGENCY": return "Belum Ditemukan";
     case "EVACUATED": return "Evakuasi";
+    case "EXPIRED_SYSTEM": return "Expired (Sistem)";
+    case "ACTIVE": return "Di Dalam";
+    case "COMPLETED": return "Selesai";
     default: return status;
   }
 }
 
+function formatTime(dateString: string | null) {
+  if (!dateString) return "-";
+  return new Date(dateString).toLocaleString("id-ID", {
+    day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit'
+  });
+}
+
 // ─── Components ──────────────────────────────────────────────────────────────
+
+// Secure Modal to fetch protected images with JWT Token
+function ImagePreviewModal({ path, onClose }: { path: string, onClose: () => void }) {
+  const [imgSrc, setImgSrc] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    const token = getCookie("token");
+    const API_URL = process.env.NEXT_PUBLIC_API_URL || "";
+    
+    fetch(`${API_URL}/visits/image?path=${encodeURIComponent(path)}`, {
+      headers: { Authorization: `Bearer ${token}` }
+    })
+      .then(res => res.blob())
+      .then(blob => {
+        setImgSrc(URL.createObjectURL(blob));
+        setLoading(false);
+      })
+      .catch(err => {
+        console.error("Failed to load image", err);
+        setLoading(false);
+      });
+  }, [path]);
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
+      <div className="relative max-w-3xl w-full bg-[#1e2a3b] rounded-xl overflow-hidden shadow-2xl border border-zinc-700">
+        <div className="flex justify-between items-center p-4 border-b border-zinc-700">
+          <h3 className="text-white font-semibold">Verifikasi Visual</h3>
+          <Button variant="ghost" size="icon" onClick={onClose} className="text-zinc-400 hover:text-white">
+            <X className="w-5 h-5" />
+          </Button>
+        </div>
+        <div className="p-4 flex justify-center items-center min-h-[300px] bg-black/50">
+          {loading ? (
+            <Loader2 className="w-8 h-8 animate-spin text-blue-500" />
+          ) : imgSrc ? (
+            <img src={imgSrc} alt="Snapshot" className="max-h-[60vh] object-contain rounded-md" />
+          ) : (
+            <p className="text-zinc-400">Gagal memuat gambar</p>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function OccupantRow({ 
   visit, 
   onStatusChange,
-  isEmergency
+  isEmergency,
+  onPreviewImage
 }: { 
   visit: Visit; 
   onStatusChange: (id: string, newStatus: VisitStatus) => void;
   isEmergency: boolean;
+  onPreviewImage: (path: string) => void;
 }) {
+  const isResolved = visit.status === "COMPLETED" || visit.status === "EVACUATED" || visit.status === "EXPIRED_SYSTEM";
+  
   return (
-    <div className="flex items-center justify-between rounded-xl bg-[#1e2a3b] px-5 py-4 h-full">
-      <span className="text-sm font-semibold text-white">{visit.person?.name || "Unknown"}</span>
+    <div className="flex flex-col sm:flex-row sm:items-center justify-between rounded-xl bg-[#1e2a3b] px-5 py-4 h-full gap-4">
+      <div className="flex flex-col">
+        <span className="text-sm font-semibold text-white">{visit.person?.name || "Unknown"}</span>
+        <span className="text-xs text-zinc-400 mt-1">
+          {isResolved 
+            ? `Keluar: ${formatTime(visit.exit_time || visit.entry_time)}`
+            : `Masuk: ${formatTime(visit.entry_time)}`
+          }
+        </span>
+      </div>
       
-      {isEmergency && (
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Badge 
-              className={`flex items-center gap-1 rounded-md px-3 py-1 text-xs font-bold cursor-pointer transition-colors border-none ${occupantBadgeClass(visit.status)}`}
-            >
-              {getStatusLabel(visit.status)}
-              <ChevronDown className="h-3 w-3 ml-1" />
-            </Badge>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="border-[#2a3547] bg-[#1e2636] text-white">
-            <DropdownMenuItem 
-              className="hover:bg-white/10 focus:bg-white/10 focus:text-emerald-400 cursor-pointer font-semibold"
-              onClick={() => onStatusChange(visit.id, "EVACUATED")}
-            >
-              Tandai: Evakuasi
-            </DropdownMenuItem>
-            <DropdownMenuItem 
-              className="hover:bg-white/10 focus:bg-white/10 focus:text-red-400 cursor-pointer font-semibold"
-              onClick={() => onStatusChange(visit.id, "EMERGENCY")}
-            >
-              Tandai: Belum Ditemukan
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      )}
+      <div className="flex flex-wrap items-center gap-2">
+        {/* Photo Buttons */}
+        {visit.entry_snapshot_path && (
+          <Button 
+            variant="secondary" 
+            size="sm" 
+            className="h-7 text-xs bg-[#2a3547] hover:bg-[#334155] text-zinc-300 border-none"
+            onClick={() => onPreviewImage(visit.entry_snapshot_path!)}
+          >
+            <Camera className="w-3 h-3 mr-1.5" /> Masuk
+          </Button>
+        )}
+        
+        {isResolved && visit.exit_snapshot_path && (
+          <Button 
+            variant="secondary" 
+            size="sm" 
+            className="h-7 text-xs bg-[#2a3547] hover:bg-[#334155] text-zinc-300 border-none"
+            onClick={() => onPreviewImage(visit.exit_snapshot_path!)}
+          >
+            <Camera className="w-3 h-3 mr-1.5" /> Keluar
+          </Button>
+        )}
+
+        {/* Status Badge / Dropdown */}
+        {isEmergency ? (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Badge 
+                className={`flex items-center gap-1 rounded-md px-3 py-1 text-xs font-bold cursor-pointer transition-colors border-none ${occupantBadgeClass(visit.status)}`}
+              >
+                {getStatusLabel(visit.status)}
+                <ChevronDown className="h-3 w-3 ml-1" />
+              </Badge>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="border-[#2a3547] bg-[#1e2636] text-white">
+              <DropdownMenuItem 
+                className="hover:bg-white/10 focus:bg-white/10 focus:text-emerald-400 cursor-pointer font-semibold"
+                onClick={() => onStatusChange(visit.id, "EVACUATED")}
+              >
+                Tandai: Evakuasi
+              </DropdownMenuItem>
+              <DropdownMenuItem 
+                className="hover:bg-white/10 focus:bg-white/10 focus:text-red-400 cursor-pointer font-semibold"
+                onClick={() => onStatusChange(visit.id, "EMERGENCY")}
+              >
+                Tandai: Belum Ditemukan
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : (
+          <Badge className={`rounded-md px-3 py-1 text-xs font-bold border-none ${occupantBadgeClass(visit.status)}`}>
+            {getStatusLabel(visit.status)}
+          </Badge>
+        )}
+      </div>
     </div>
   );
 }
@@ -114,6 +214,7 @@ export default function KondisiDaruratPage() {
   const [isEmergency, setIsEmergency] = useState(false);
   const [visitList, setVisitList] = useState<Visit[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [previewImage, setPreviewImage] = useState<string | null>(null);
 
   // Search & Filters
   const [searchQuery, setSearchQuery] = useState("");
@@ -162,13 +263,10 @@ export default function KondisiDaruratPage() {
       const json = await res.json();
       
       if (json.data) {
-        const activeOccupants = json.data.filter((v: Visit) => 
-          v.status === "ACTIVE" || v.status === "EMERGENCY" || v.status === "EVACUATED"
-        );
+        // Show ALL history, not just active ones
+        setVisitList(json.data);
         
-        setVisitList(activeOccupants);
-        
-        const hasEmergencies = activeOccupants.some((v: Visit) => v.status === "EMERGENCY");
+        const hasEmergencies = json.data.some((v: Visit) => v.status === "EMERGENCY");
         setIsEmergency(hasEmergencies);
       }
     } catch (error) {
@@ -201,7 +299,6 @@ export default function KondisiDaruratPage() {
   const handleStatusChange = async (id: string, newStatus: VisitStatus) => {
     const token = getCookie("token");
     try {
-      // Optimistic update
       setVisitList((prev) => prev.map((v) => v.id === id ? { ...v, status: newStatus } : v));
 
       await fetch(`${API_URL}/visits/${id}/status`, {
@@ -230,9 +327,8 @@ export default function KondisiDaruratPage() {
     });
 
     socket.on("new_visit", (newVisit: Visit) => {
-      if (newVisit.status === "ACTIVE") {
-        setVisitList((prev) => [newVisit, ...prev]);
-      }
+      // Unshift new visits to the top of the array regardless of status
+      setVisitList((prev) => [newVisit, ...prev]);
     });
 
     socket.on("visit_status_changed", (updatedVisit: Visit) => {
@@ -260,14 +356,18 @@ export default function KondisiDaruratPage() {
       socket.disconnect();
     };
   }, [API_URL, fetchVisits]);
-
-  // ─── Calculations & Filtering ───
+  
+// ─── Calculations & Filtering ───
+  // Total occupancy count stays strictly to people currently inside
   const totalDiDalam = visitList.filter(
     (v) => v.status === "ACTIVE" || v.status === "EMERGENCY"
   ).length;
 
   const filteredVisits = useMemo(() => {
     return visitList.filter((visit) => {
+      // HIDE SYSTEM EXPIRED: Skip rendering these ghost visits entirely
+      if (visit.status === "EXPIRED_SYSTEM") return false;
+
       const name = visit.person?.name || "";
       const matchesSearch = name.toLowerCase().includes(searchQuery.toLowerCase());
       
@@ -293,12 +393,16 @@ export default function KondisiDaruratPage() {
   const rowVirtualizer = useVirtualizer({
     count: filteredVisits.length,
     getScrollElement: () => parentRef.current,
-    estimateSize: () => 68,
+    estimateSize: () => 90, // Increased from 68 to 90 to fit the new timestamps & buttons gracefully
     overscan: 5,
   });
 
   return (
     <div className="max-w-5xl">
+      {previewImage && (
+        <ImagePreviewModal path={previewImage} onClose={() => setPreviewImage(null)} />
+      )}
+
       {/* ACTION CONTROLS */}
       <div className="mb-6 flex items-center justify-between rounded-lg border border-dashed border-zinc-600 p-4">
         <p className="text-sm text-zinc-400">Security Dashboard Controls:</p>
@@ -340,7 +444,7 @@ export default function KondisiDaruratPage() {
 
       {/* List Penghuni */}
       <div className="mb-4 rounded-2xl bg-[#1a2233] p-6">
-        <h2 className="text-base font-semibold text-zinc-400 mb-6">Daftar Penghuni Saat Ini</h2>
+        <h2 className="text-base font-semibold text-zinc-400 mb-6">Log Akses & Okupansi</h2>
 
         {/* Search & Filter Bar */}
         <div className="flex items-center gap-3 mb-4">
@@ -423,6 +527,7 @@ export default function KondisiDaruratPage() {
                       visit={visit} 
                       onStatusChange={handleStatusChange} 
                       isEmergency={isEmergency} 
+                      onPreviewImage={setPreviewImage} // Pass the preview handler
                     />
                   </div>
                 );
@@ -430,7 +535,7 @@ export default function KondisiDaruratPage() {
             </div>
           ) : (
             <div className="py-10 text-center text-zinc-500 text-sm">
-              Gedung kosong.
+              Tidak ada data.
             </div>
           )}
         </div>
