@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback, useMemo } from "react";
-import { History, Search, Download, Wifi, WifiOff, AlertTriangle, Eye, CheckCircle2, XCircle, Info, TrendingUp, LogIn, LogOut, Calendar, ArrowLeftRight, UserPlus, Upload, Settings } from "lucide-react";
+import { History, Search, Download, Wifi, WifiOff, AlertTriangle, Eye, CheckCircle2, XCircle, Info, TrendingUp, LogIn, LogOut, Calendar, ArrowLeftRight, UserPlus, Upload, Settings, ChevronLeft, ChevronRight } from "lucide-react";
 import { io } from "socket.io-client";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -109,7 +109,9 @@ export default function KaryawanPage() {
   const [meta, setMeta] = useState({ total: 0, page: 1, lastPage: 1 });
 
   const getAuthToken = () => {
-    return document.cookie.split("; ").find((row) => row.startsWith("token="))?.split("=")[1];
+    if (typeof document === 'undefined') return "";
+    const match = document.cookie.match('(^|;)\\s*token\\s*=\\s*([^;]+)');
+    return match ? match[2] : "";
   };
 
   const fetchStats = useCallback(async () => {
@@ -234,14 +236,22 @@ export default function KaryawanPage() {
           <h2 className="text-2xl font-bold text-white tracking-tight uppercase">Dashboard Kontrol Akses</h2>
           <div className="flex items-center gap-3 mt-1">
              <p className="text-zinc-500 text-sm font-medium">Activity Monitoring</p>
-             <div className="flex items-center gap-2 bg-zinc-900/80 border border-zinc-800 px-3 py-1.5 rounded-xl shadow-inner group">
+             <div 
+                className="flex items-center gap-2 bg-zinc-900/80 border border-zinc-800 px-3 py-1.5 rounded-xl shadow-inner group cursor-pointer relative"
+                onClick={() => {
+                  const input = document.getElementById('stats-date-input');
+                  if (input) (input as any).showPicker();
+                }}
+             >
                 <Calendar size={14} className="text-blue-500 group-hover:scale-110 transition-transform" />
                 <input 
+                  id="stats-date-input"
                   type="date" 
                   value={statsDate}
                   onChange={(e) => { setStatsDate(e.target.value); setPage(1); }}
-                  className="bg-transparent text-xs text-zinc-300 outline-none cursor-pointer font-bold"
+                  className="bg-transparent text-xs text-zinc-300 outline-none cursor-pointer font-bold [color-scheme:dark] absolute inset-0 opacity-0 w-full h-full"
                 />
+                <span className="text-xs text-zinc-300 font-bold pointer-events-none">{statsDate}</span>
              </div>
              <div className="flex gap-2 ml-4">
                 <Button 
@@ -358,7 +368,7 @@ export default function KaryawanPage() {
               <ArrowLeftRight size={14} className="text-blue-400" />
               <h3 className="text-xs font-bold text-zinc-200 uppercase tracking-wider">Log Pergerakan Karyawan</h3>
             </div>
-            <Badge variant="outline" className="bg-blue-500/10 text-blue-400 border-blue-500/20 text-[10px] font-mono">{stats?.inCount + stats?.outCount || 0}</Badge>
+            <Badge variant="outline" className="bg-blue-500/10 text-blue-400 border-blue-500/20 text-[10px] font-mono">{(stats?.inCount || 0) + (stats?.outCount || 0)}</Badge>
           </div>
           <div className="flex-1 overflow-y-auto p-4 space-y-3 custom-scrollbar">
             {stats?.details?.movements && stats.details.movements.length > 0 ? (
@@ -478,7 +488,7 @@ export default function KaryawanPage() {
                     <td className="py-4">
                       <div className="flex items-center gap-3">
                         <Avatar className="h-8 w-8 border-2 border-zinc-800 shadow-sm">
-                          <AvatarImage src={log.person?.photo_path ? `${process.env.NEXT_PUBLIC_API_URL}${log.person.photo_path}` : ""} />
+                          <AvatarImage src={log.person?.photo_path ? `${process.env.NEXT_PUBLIC_API_URL}/employees${log.person.photo_path}?token=${getAuthToken()}` : ""} />
                           <AvatarFallback className="bg-zinc-800 text-[10px] font-bold">{log.name?.substring(0, 1)}</AvatarFallback>
                         </Avatar>
                         <p className="text-sm font-bold text-zinc-200 group-hover:text-white transition-colors">{log.name || 'Unknown'}</p>
@@ -506,10 +516,11 @@ export default function KaryawanPage() {
         <div className="flex items-center justify-between mt-6 pt-6 border-t border-zinc-800/50">
           <p className="text-[10px] text-zinc-500 font-bold uppercase tracking-widest">Showing {logs.length} records</p>
           <div className="flex gap-2 font-mono">
-            <Button variant="outline" size="sm" className="bg-zinc-900 border-zinc-800 text-zinc-400 h-8" onClick={() => setPage(p => Math.max(1, p - 1))} disabled={page === 1}><Info className="rotate-180" size={14} /></Button>
+            <Button variant="outline" size="sm" className="bg-zinc-900 border-zinc-800 text-zinc-400 h-8" onClick={() => setPage(p => Math.max(1, p - 1))} disabled={page === 1}><ChevronLeft size={14} /></Button>
             <div className="flex items-center px-4 bg-zinc-900 border border-zinc-800 rounded-md text-xs text-zinc-300 font-bold h-8">{page} / {meta.lastPage}</div>
-            <Button variant="outline" size="sm" className="bg-zinc-900 border-zinc-800 text-zinc-400 h-8" onClick={() => setPage(p => Math.min(meta.lastPage, p + 1))} disabled={page === meta.lastPage}><Info size={14} /></Button>
+            <Button variant="outline" size="sm" className="bg-zinc-900 border-zinc-800 text-zinc-400 h-8" onClick={() => setPage(p => Math.min(meta.lastPage, p + 1))} disabled={page === meta.lastPage}><ChevronRight size={14} /></Button>
           </div>
+
         </div>
       </div>
 
@@ -597,7 +608,7 @@ export default function KaryawanPage() {
               <p className="text-[11px] text-red-500/80 uppercase font-bold text-center tracking-[0.2em] animate-pulse">Snapshot Capture</p>
               <div className="aspect-square w-full max-w-[320px] mx-auto rounded-3xl overflow-hidden bg-zinc-950 border-2 border-red-900/40 shadow-[0_0_50px_rgba(220,38,38,0.15)] ring-4 ring-red-500/5">
                 {selectedLog?.snapshot_path ? ( 
-                  <img src={`${process.env.NEXT_PUBLIC_API_URL}${selectedLog.snapshot_path}`} className="object-cover w-full h-full" alt="Bukti Anomali" /> 
+                  <img src={`${process.env.NEXT_PUBLIC_API_URL}/employees${selectedLog.snapshot_path}?token=${getAuthToken()}`} className="object-cover w-full h-full" alt="Bukti Anomali" /> 
                 ) : (
                   <div className="h-full flex flex-col items-center justify-center gap-3 text-zinc-800">
                     <AlertTriangle size={64} className="opacity-20" />
