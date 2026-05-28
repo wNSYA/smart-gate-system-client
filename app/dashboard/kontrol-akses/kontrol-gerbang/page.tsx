@@ -406,6 +406,18 @@ export default function GateStatusPage() {
       }
     });
 
+    // ── NEW: Listen for new gate logs ──
+    socket.on("new_gate_log", (newLog: GateLog) => {
+      setLogs((prevLogs) => {
+        // Prevent duplicates in case the socket fires twice for the same event
+        if (prevLogs.some((log) => log.serialNo === newLog.serialNo)) {
+          return prevLogs;
+        }
+        // Add the new log to the top of the list
+        return [newLog, ...prevLogs];
+      });
+    });
+
     return () => {
       socket.disconnect();
     };

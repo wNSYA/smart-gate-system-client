@@ -29,16 +29,6 @@ interface Visit {
   exit_snapshot_path: string | null;
 }
 
-interface Gate {
-  id: string;
-  device_id: string;
-  name: string;
-  isOnline: boolean;
-  displayStatus: string;
-  lastSyncedAt: string | null;
-  direction: string;
-}
-
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 function getCookie(name: string) {
   if (typeof document === "undefined") return null;
@@ -227,32 +217,6 @@ export default function KondisiDaruratPage() {
 
   const API_URL = process.env.NEXT_PUBLIC_API_URL || "";
 
-  // ─── Gate Control ───
-  const controlAllGates = useCallback(async (action: "alwaysOpen" | "close") => {
-    const token = getCookie("token");
-    try {
-      const res = await fetch(`${API_URL}/gate-monitor/status`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const gates: Gate[] = await res.json();
-
-      await Promise.allSettled(
-        gates.map((gate) =>
-          fetch(`${API_URL}/gate-control/${gate.device_id}/command`, {
-            method: "POST",
-            headers: {
-              Authorization: `Bearer ${token}`,
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({ action }),
-          })
-        )
-      );
-    } catch (error) {
-      console.error("Failed to control gates:", error);
-    }
-  }, [API_URL]);
-
   // ─── API Methods ───
   const fetchVisits = useCallback(async () => {
     try {
@@ -263,11 +227,7 @@ export default function KondisiDaruratPage() {
       const json = await res.json();
       
       if (json.data) {
-        // Show ALL history, not just active ones
         setVisitList(json.data);
-        
-        const hasEmergencies = json.data.some((v: Visit) => v.status === "EMERGENCY");
-        setIsEmergency(hasEmergencies);
       }
     } catch (error) {
       console.error("Failed to fetch visits:", error);
@@ -278,19 +238,16 @@ export default function KondisiDaruratPage() {
 
   const toggleEmergencyState = async () => {
     const token = getCookie("token");
-    const isResolving = isEmergency;
-    const endpoint = isResolving ? "/visits/emergency/resolve" : "/visits/emergency/trigger-all";
-    const gateAction = isResolving ? "close" : "alwaysOpen";
+    // Only target a single endpoint based on the current state.
+    // The backend now handles all the physical gate logic.
+    const endpoint = isEmergency ? "/visits/emergency/resolve" : "/visits/emergency/trigger-all";
 
     try {
-      await Promise.all([
-        fetch(`${API_URL}${endpoint}`, {
-          method: "POST",
-          headers: { Authorization: `Bearer ${token}` },
-        }),
-        controlAllGates(gateAction),
-      ]);
-      // State updates automatically via WebSockets
+      await fetch(`${API_URL}${endpoint}`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      // State updates automatically via WebSockets so we don't need to manually refetch here
     } catch (error) {
       console.error("Failed to toggle emergency:", error);
     }
@@ -299,6 +256,7 @@ export default function KondisiDaruratPage() {
   const handleStatusChange = async (id: string, newStatus: VisitStatus) => {
     const token = getCookie("token");
     try {
+      // Optimistic update
       setVisitList((prev) => prev.map((v) => v.id === id ? { ...v, status: newStatus } : v));
 
       await fetch(`${API_URL}/visits/${id}/status`, {
@@ -311,7 +269,7 @@ export default function KondisiDaruratPage() {
       });
     } catch (error) {
       console.error("Failed to update status:", error);
-      fetchVisits();
+      fetchVisits(); // Revert on failure
     }
   };
 
@@ -326,8 +284,13 @@ export default function KondisiDaruratPage() {
       auth: { token: `Bearer ${token}` }
     });
 
+    // 1. Listen to the global source of truth for the building state
+    socket.on("system_state", (data: { isEmergency: boolean }) => {
+      setIsEmergency(data.isEmergency);
+    });
+
+    // 2. Individual visit updates
     socket.on("new_visit", (newVisit: Visit) => {
-      // Unshift new visits to the top of the array regardless of status
       setVisitList((prev) => [newVisit, ...prev]);
     });
 
@@ -337,8 +300,8 @@ export default function KondisiDaruratPage() {
       );
     });
 
+    // 3. Bulk status updates (e.g., when emergency is triggered)
     socket.on("bulk_visits_updated", (emergencyVisits: Visit[]) => {
-      setIsEmergency(true);
       setVisitList((prev) =>
         prev.map((v) => {
           const updated = emergencyVisits.find((ev) => ev.id === v.id);
@@ -347,8 +310,8 @@ export default function KondisiDaruratPage() {
       );
     });
 
+    // 4. Emergency resolved (refetch to ensure all completed/active statuses are perfectly in sync)
     socket.on("emergency_resolved", () => {
-      setIsEmergency(false);
       fetchVisits();
     });
 
@@ -358,14 +321,12 @@ export default function KondisiDaruratPage() {
   }, [API_URL, fetchVisits]);
   
 // ─── Calculations & Filtering ───
-  // Total occupancy count stays strictly to people currently inside
   const totalDiDalam = visitList.filter(
     (v) => v.status === "ACTIVE" || v.status === "EMERGENCY"
   ).length;
 
   const filteredVisits = useMemo(() => {
     return visitList.filter((visit) => {
-      // HIDE SYSTEM EXPIRED: Skip rendering these ghost visits entirely
       if (visit.status === "EXPIRED_SYSTEM") return false;
 
       const name = visit.person?.name || "";
@@ -393,7 +354,7 @@ export default function KondisiDaruratPage() {
   const rowVirtualizer = useVirtualizer({
     count: filteredVisits.length,
     getScrollElement: () => parentRef.current,
-    estimateSize: () => 90, // Increased from 68 to 90 to fit the new timestamps & buttons gracefully
+    estimateSize: () => 90,
     overscan: 5,
   });
 
@@ -527,7 +488,7 @@ export default function KondisiDaruratPage() {
                       visit={visit} 
                       onStatusChange={handleStatusChange} 
                       isEmergency={isEmergency} 
-                      onPreviewImage={setPreviewImage} // Pass the preview handler
+                      onPreviewImage={setPreviewImage} 
                     />
                   </div>
                 );
