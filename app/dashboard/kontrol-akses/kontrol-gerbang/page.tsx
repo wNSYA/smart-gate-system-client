@@ -136,10 +136,11 @@ function GateRow({
   commandLoading,
 }: {
   gate: Gate;
-  onCommand: (deviceId: string, action: GateAction) => void;
+  onCommand: (id: string, action: GateAction) => void;
   commandLoading: string | null;
 }) {
-  const isLoading = commandLoading === gate.device_id;
+  // 1. Changed command loading check to use gate.id
+  const isLoading = commandLoading === gate.id;
 
   return (
     <div className="flex items-center justify-between rounded-xl bg-[#1e2a3b] px-5 py-4">
@@ -192,27 +193,28 @@ function GateRow({
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="border-[#2a3547] bg-[#1e2636] text-white">
+            {/* 2. Passed gate.id instead of gate.device_id to all onCommand callbacks */}
             <DropdownMenuItem
               className="cursor-pointer hover:bg-white/10 focus:bg-white/10 focus:text-white"
-              onClick={() => onCommand(gate.device_id, "open")}
+              onClick={() => onCommand(gate.id, "open")}
             >
               Buka Gerbang
             </DropdownMenuItem>
             <DropdownMenuItem
               className="cursor-pointer hover:bg-white/10 focus:bg-white/10 focus:text-white"
-              onClick={() => onCommand(gate.device_id, "close")}
+              onClick={() => onCommand(gate.id, "close")}
             >
               Tutup Gerbang
             </DropdownMenuItem>
             <DropdownMenuItem
               className="cursor-pointer hover:bg-white/10 focus:bg-white/10 focus:text-white"
-              onClick={() => onCommand(gate.device_id, "alwaysOpen")}
+              onClick={() => onCommand(gate.id, "alwaysOpen")}
             >
               Selalu Terbuka
             </DropdownMenuItem>
             <DropdownMenuItem
               className="cursor-pointer hover:bg-white/10 focus:bg-white/10 focus:text-white"
-              onClick={() => onCommand(gate.device_id, "alwaysClosed")}
+              onClick={() => onCommand(gate.id, "alwaysClosed")}
             >
               Selalu Tertutup
             </DropdownMenuItem>
@@ -424,11 +426,12 @@ export default function GateStatusPage() {
   }, []);
 
   // ── 4. Send gate command ──
-  const sendCommand = useCallback(async (deviceId: string, action: GateAction) => {
-    setCommandLoading(deviceId);
+  // 3. Changed parameter name from deviceId to id and updated the fetch URL mapping
+  const sendCommand = useCallback(async (id: string, action: GateAction) => {
+    setCommandLoading(id);
     setCommandError(null);
     try {
-      const res = await fetch(`${API_URL}/gate-control/${deviceId}/command`, {
+      const res = await fetch(`${API_URL}/gate-control/${id}/command`, {
         method: "POST",
         headers: authHeaders(),
         body: JSON.stringify({ action }),

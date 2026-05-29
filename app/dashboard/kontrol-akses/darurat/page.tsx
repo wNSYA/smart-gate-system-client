@@ -19,7 +19,7 @@ import {
 type VisitStatus = "ACTIVE" | "COMPLETED" | "EXPIRED_SYSTEM" | "EMERGENCY" | "EVACUATED";
 
 interface Visit {
-  id: string;
+  id: string | number; // Accepting number here just in case backend sends integers
   person_id: string;
   person: { name: string };
   status: VisitStatus;
@@ -177,13 +177,13 @@ function OccupantRow({
             <DropdownMenuContent align="end" className="border-[#2a3547] bg-[#1e2636] text-white">
               <DropdownMenuItem 
                 className="hover:bg-white/10 focus:bg-white/10 focus:text-emerald-400 cursor-pointer font-semibold"
-                onClick={() => onStatusChange(visit.id, "EVACUATED")}
+                onClick={() => onStatusChange(String(visit.id), "EVACUATED")}
               >
                 Tandai: Evakuasi
               </DropdownMenuItem>
               <DropdownMenuItem 
                 className="hover:bg-white/10 focus:bg-white/10 focus:text-red-400 cursor-pointer font-semibold"
-                onClick={() => onStatusChange(visit.id, "EMERGENCY")}
+                onClick={() => onStatusChange(String(visit.id), "EMERGENCY")}
               >
                 Tandai: Belum Ditemukan
               </DropdownMenuItem>
@@ -256,8 +256,8 @@ export default function KondisiDaruratPage() {
   const handleStatusChange = async (id: string, newStatus: VisitStatus) => {
     const token = getCookie("token");
     try {
-      // Optimistic update
-      setVisitList((prev) => prev.map((v) => v.id === id ? { ...v, status: newStatus } : v));
+      // Optimistic update - Safe string casting
+      setVisitList((prev) => prev.map((v) => String(v.id) === String(id) ? { ...v, status: newStatus } : v));
 
       await fetch(`${API_URL}/visits/${id}/status`, {
         method: "PATCH",
@@ -272,6 +272,17 @@ export default function KondisiDaruratPage() {
       fetchVisits(); // Revert on failure
     }
   };
+
+  // ─── Silent Auto-Sync ───
+  useEffect(() => {
+    // Silently re-sync the list every 60 seconds. 
+    // This catches background system expirations or dropped WebSocket packets.
+    const interval = setInterval(() => {
+      fetchVisits();
+    }, 60000);
+
+    return () => clearInterval(interval);
+  }, [fetchVisits]);
 
   // ─── WebSocket Setup ───
   useEffect(() => {
@@ -295,19 +306,36 @@ export default function KondisiDaruratPage() {
     });
 
     socket.on("visit_status_changed", (updatedVisit: Visit) => {
-      setVisitList((prev) =>
-        prev.map((v) => (v.id === updatedVisit.id ? updatedVisit : v))
-      );
+      setVisitList((prev) => {
+        const exists = prev.some((v) => String(v.id) === String(updatedVisit.id));
+        if (exists) {
+          // Safely map and merge the updated data using String casting
+          return prev.map((v) =>
+            String(v.id) === String(updatedVisit.id) ? { ...v, ...updatedVisit } : v
+          );
+        }
+        // If we receive an update for a visit that isn't in our local array, add it to the top
+        return [updatedVisit, ...prev];
+      });
     });
 
     // 3. Bulk status updates (e.g., when emergency is triggered)
     socket.on("bulk_visits_updated", (emergencyVisits: Visit[]) => {
-      setVisitList((prev) =>
-        prev.map((v) => {
-          const updated = emergencyVisits.find((ev) => ev.id === v.id);
-          return updated ? updated : v;
-        })
-      );
+      setVisitList((prev) => {
+        // Create a quick lookup map
+        const updateMap = new Map(emergencyVisits.map((ev) => [String(ev.id), ev]));
+        
+        const updatedList = prev.map((v) =>
+          updateMap.has(String(v.id)) ? { ...v, ...updateMap.get(String(v.id))! } : v
+        );
+
+        // Add any missing visits from the bulk update that we didn't have loaded
+        const missingVisits = emergencyVisits.filter(
+          (ev) => !prev.some((v) => String(v.id) === String(ev.id))
+        );
+
+        return [...missingVisits, ...updatedList];
+      });
     });
 
     // 4. Emergency resolved (refetch to ensure all completed/active statuses are perfectly in sync)
@@ -504,3 +532,4 @@ export default function KondisiDaruratPage() {
     </div>
   );
 }
+
