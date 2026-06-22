@@ -19,7 +19,7 @@ import {
 type VisitStatus = "ACTIVE" | "COMPLETED" | "EXPIRED_SYSTEM" | "EMERGENCY" | "EVACUATED";
 
 interface Visit {
-  id: string;
+  id: string | number; // Accepting number here just in case backend sends integers
   person_id: string;
   person: { name: string };
   status: VisitStatus;
@@ -27,16 +27,6 @@ interface Visit {
   exit_time: string | null;
   entry_snapshot_path: string | null;
   exit_snapshot_path: string | null;
-}
-
-interface Gate {
-  id: string;
-  device_id: string;
-  name: string;
-  isOnline: boolean;
-  displayStatus: string;
-  lastSyncedAt: string | null;
-  direction: string;
 }
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -187,13 +177,13 @@ function OccupantRow({
             <DropdownMenuContent align="end" className="border-[#2a3547] bg-[#1e2636] text-white">
               <DropdownMenuItem 
                 className="hover:bg-white/10 focus:bg-white/10 focus:text-emerald-400 cursor-pointer font-semibold"
-                onClick={() => onStatusChange(visit.id, "EVACUATED")}
+                onClick={() => onStatusChange(String(visit.id), "EVACUATED")}
               >
                 Tandai: Evakuasi
               </DropdownMenuItem>
               <DropdownMenuItem 
                 className="hover:bg-white/10 focus:bg-white/10 focus:text-red-400 cursor-pointer font-semibold"
-                onClick={() => onStatusChange(visit.id, "EMERGENCY")}
+                onClick={() => onStatusChange(String(visit.id), "EMERGENCY")}
               >
                 Tandai: Belum Ditemukan
               </DropdownMenuItem>
@@ -227,32 +217,6 @@ export default function KondisiDaruratPage() {
 
   const API_URL = process.env.NEXT_PUBLIC_API_URL || "";
 
-  // ─── Gate Control ───
-  const controlAllGates = useCallback(async (action: "alwaysOpen" | "close") => {
-    const token = getCookie("token");
-    try {
-      const res = await fetch(`${API_URL}/gate-monitor/status`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const gates: Gate[] = await res.json();
-
-      await Promise.allSettled(
-        gates.map((gate) =>
-          fetch(`${API_URL}/gate-control/${gate.device_id}/command`, {
-            method: "POST",
-            headers: {
-              Authorization: `Bearer ${token}`,
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({ action }),
-          })
-        )
-      );
-    } catch (error) {
-      console.error("Failed to control gates:", error);
-    }
-  }, [API_URL]);
-
   // ─── API Methods ───
   const fetchVisits = useCallback(async () => {
     try {
@@ -263,11 +227,7 @@ export default function KondisiDaruratPage() {
       const json = await res.json();
       
       if (json.data) {
-        // Show ALL history, not just active ones
         setVisitList(json.data);
-        
-        const hasEmergencies = json.data.some((v: Visit) => v.status === "EMERGENCY");
-        setIsEmergency(hasEmergencies);
       }
     } catch (error) {
       console.error("Failed to fetch visits:", error);
@@ -278,19 +238,16 @@ export default function KondisiDaruratPage() {
 
   const toggleEmergencyState = async () => {
     const token = getCookie("token");
-    const isResolving = isEmergency;
-    const endpoint = isResolving ? "/visits/emergency/resolve" : "/visits/emergency/trigger-all";
-    const gateAction = isResolving ? "close" : "alwaysOpen";
+    // Only target a single endpoint based on the current state.
+    // The backend now handles all the physical gate logic.
+    const endpoint = isEmergency ? "/visits/emergency/resolve" : "/visits/emergency/trigger-all";
 
     try {
-      await Promise.all([
-        fetch(`${API_URL}${endpoint}`, {
-          method: "POST",
-          headers: { Authorization: `Bearer ${token}` },
-        }),
-        controlAllGates(gateAction),
-      ]);
-      // State updates automatically via WebSockets
+      await fetch(`${API_URL}${endpoint}`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      // State updates automatically via WebSockets so we don't need to manually refetch here
     } catch (error) {
       console.error("Failed to toggle emergency:", error);
     }
@@ -299,7 +256,8 @@ export default function KondisiDaruratPage() {
   const handleStatusChange = async (id: string, newStatus: VisitStatus) => {
     const token = getCookie("token");
     try {
-      setVisitList((prev) => prev.map((v) => v.id === id ? { ...v, status: newStatus } : v));
+      // Optimistic update - Safe string casting
+      setVisitList((prev) => prev.map((v) => String(v.id) === String(id) ? { ...v, status: newStatus } : v));
 
       await fetch(`${API_URL}/visits/${id}/status`, {
         method: "PATCH",
@@ -311,9 +269,20 @@ export default function KondisiDaruratPage() {
       });
     } catch (error) {
       console.error("Failed to update status:", error);
-      fetchVisits();
+      fetchVisits(); // Revert on failure
     }
   };
+
+  // ─── Silent Auto-Sync ───
+  useEffect(() => {
+    // Silently re-sync the list every 60 seconds. 
+    // This catches background system expirations or dropped WebSocket packets.
+    const interval = setInterval(() => {
+      fetchVisits();
+    }, 60000);
+
+    return () => clearInterval(interval);
+  }, [fetchVisits]);
 
   // ─── WebSocket Setup ───
   useEffect(() => {
@@ -326,29 +295,51 @@ export default function KondisiDaruratPage() {
       auth: { token: `Bearer ${token}` }
     });
 
+    // 1. Listen to the global source of truth for the building state
+    socket.on("system_state", (data: { isEmergency: boolean }) => {
+      setIsEmergency(data.isEmergency);
+    });
+
+    // 2. Individual visit updates
     socket.on("new_visit", (newVisit: Visit) => {
-      // Unshift new visits to the top of the array regardless of status
       setVisitList((prev) => [newVisit, ...prev]);
     });
 
     socket.on("visit_status_changed", (updatedVisit: Visit) => {
-      setVisitList((prev) =>
-        prev.map((v) => (v.id === updatedVisit.id ? updatedVisit : v))
-      );
+      setVisitList((prev) => {
+        const exists = prev.some((v) => String(v.id) === String(updatedVisit.id));
+        if (exists) {
+          // Safely map and merge the updated data using String casting
+          return prev.map((v) =>
+            String(v.id) === String(updatedVisit.id) ? { ...v, ...updatedVisit } : v
+          );
+        }
+        // If we receive an update for a visit that isn't in our local array, add it to the top
+        return [updatedVisit, ...prev];
+      });
     });
 
+    // 3. Bulk status updates (e.g., when emergency is triggered)
     socket.on("bulk_visits_updated", (emergencyVisits: Visit[]) => {
-      setIsEmergency(true);
-      setVisitList((prev) =>
-        prev.map((v) => {
-          const updated = emergencyVisits.find((ev) => ev.id === v.id);
-          return updated ? updated : v;
-        })
-      );
+      setVisitList((prev) => {
+        // Create a quick lookup map
+        const updateMap = new Map(emergencyVisits.map((ev) => [String(ev.id), ev]));
+        
+        const updatedList = prev.map((v) =>
+          updateMap.has(String(v.id)) ? { ...v, ...updateMap.get(String(v.id))! } : v
+        );
+
+        // Add any missing visits from the bulk update that we didn't have loaded
+        const missingVisits = emergencyVisits.filter(
+          (ev) => !prev.some((v) => String(v.id) === String(ev.id))
+        );
+
+        return [...missingVisits, ...updatedList];
+      });
     });
 
+    // 4. Emergency resolved (refetch to ensure all completed/active statuses are perfectly in sync)
     socket.on("emergency_resolved", () => {
-      setIsEmergency(false);
       fetchVisits();
     });
 
@@ -358,14 +349,12 @@ export default function KondisiDaruratPage() {
   }, [API_URL, fetchVisits]);
   
 // ─── Calculations & Filtering ───
-  // Total occupancy count stays strictly to people currently inside
   const totalDiDalam = visitList.filter(
     (v) => v.status === "ACTIVE" || v.status === "EMERGENCY"
   ).length;
 
   const filteredVisits = useMemo(() => {
     return visitList.filter((visit) => {
-      // HIDE SYSTEM EXPIRED: Skip rendering these ghost visits entirely
       if (visit.status === "EXPIRED_SYSTEM") return false;
 
       const name = visit.person?.name || "";
@@ -393,7 +382,7 @@ export default function KondisiDaruratPage() {
   const rowVirtualizer = useVirtualizer({
     count: filteredVisits.length,
     getScrollElement: () => parentRef.current,
-    estimateSize: () => 90, // Increased from 68 to 90 to fit the new timestamps & buttons gracefully
+    estimateSize: () => 90,
     overscan: 5,
   });
 
@@ -527,7 +516,7 @@ export default function KondisiDaruratPage() {
                       visit={visit} 
                       onStatusChange={handleStatusChange} 
                       isEmergency={isEmergency} 
-                      onPreviewImage={setPreviewImage} // Pass the preview handler
+                      onPreviewImage={setPreviewImage} 
                     />
                   </div>
                 );
@@ -543,3 +532,4 @@ export default function KondisiDaruratPage() {
     </div>
   );
 }
+
